@@ -1,0 +1,25 @@
+{
+    "timestamp": "2026-03-05 12:55:31",
+    "portfolio_summary": {
+        "total_monthly_investment_eur": 681.0,
+        "average_dividend_yield_pct": 1.4423632376299351,
+        "projected_annual_dividend_eur": 117.8699237791183,
+        "estimated_next_quarter_dividend_eur": 29.467480944779574
+    },
+    "dividend_goals": {
+        "goal_50_eur_per_month": {
+            "target_monthly_dividend": 50.0,
+            "required_total_capital": 41598.397986481476,
+            "required_monthly_savings": 13808.517263163261,
+            "months_to_goal": 3,
+            "assumed_monthly_return": 0.004166666666666667
+        },
+        "goal_100_eur_per_month": {
+            "target_monthly_dividend": 100.0,
+            "required_total_capital": 83196.79597296295,
+            "required_monthly_savings": 6933.066331080246,
+            "months_to_goal": 12,
+            "assumed_monthly_return": 0.0
+        }
+    }
+}

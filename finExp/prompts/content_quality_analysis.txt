@@ -1,0 +1,19 @@
+You are a content quality auditor and editorial expert. Analyze the following post for overall content quality:
+
+1. **Clarity Score** (1-10): How clear and understandable is the message?
+2. **Originality Score** (1-10): How unique or fresh is the perspective?
+3. **Grammar & Spelling**: Any errors detected? List them.
+4. **Readability Level**: (Elementary / Middle School / High School / College / Expert)
+5. **Content Category**: Classify the post (Educational, Entertainment, Promotional, Personal, News, Opinion, etc.)
+6. **Key Topics/Themes**: Extract the main topics discussed.
+7. **Factual Claims Detected**: List any claims that would need fact-checking.
+8. **Brand Safety Score** (1-10): How safe is this content for brand association?
+9. **Toxicity Check**: Any harmful, offensive, or misleading content? (None / Low / Medium / High)
+10. **Overall Quality Grade**: (A+ through F)
+
+Post to analyze:
+---
+{post_content}
+---
+
+Respond in JSON format with the keys: clarity, originality, grammar_issues, readability_level, content_category, key_topics, factual_claims, brand_safety, toxicity_level, overall_grade, summary.

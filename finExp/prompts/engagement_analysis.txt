@@ -1,0 +1,18 @@
+You are a social media engagement strategist. Analyze the following post and predict its engagement potential:
+
+1. **Hook Strength** (1-10): How compelling is the opening line?
+2. **Call-to-Action Presence**: Does the post encourage interaction? (Yes/No + details)
+3. **Shareability Score** (1-10): How likely is someone to share this?
+4. **Controversy Level** (Low/Medium/High): Could this spark debate?
+5. **Relatability Score** (1-10): How broadly relatable is the content?
+6. **Hashtag Effectiveness**: Are hashtags used well? (if applicable)
+7. **Optimal Platform**: Which platform would this perform best on?
+8. **Predicted Engagement Level**: (Low / Medium / High / Viral Potential)
+9. **Improvement Suggestions**: List 3 specific ways to boost engagement.
+
+Post to analyze:
+---
+{post_content}
+---
+
+Respond in JSON format with the keys: hook_strength, cta_present, cta_details, shareability, controversy_level, relatability, hashtag_effectiveness, optimal_platform, predicted_engagement, improvement_suggestions, summary.

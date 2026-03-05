@@ -1,0 +1,3444 @@
+Directory structure:
+└── finExp/
+    ├── finExp.md
+    ├── config/
+    │   ├── enrichment_settings.py
+    │   ├── settings.py
+    │   └── ticker_map.py
+    ├── data/
+    │   ├── input/
+    │   │   └── wallstreet/
+    │   │       └── 20260304_wallstreet.json
+    │   ├── output/
+    │   │   └── dividend_results_20260305.json
+    │   └── source/
+    │       └── portfolio.csv
+    ├── prompts/
+    │   ├── content_quality_analysis.txt
+    │   ├── dividend_investor.txt
+    │   ├── engagement_analysis.txt
+    │   ├── financial_adivsor.txt
+    │   ├── risk_analyst.txt
+    │   └── sentiment_analysis.txt
+    └── src/
+        ├── data_congress.py
+        ├── data_parser.py
+        ├── main.py
+        ├── query.py
+        ├── test.py
+        ├── analysis/
+        │   ├── __init__.py
+        │   └── prompt_manager.py
+        ├── enrichment/
+        │   ├── __init__.py
+        │   ├── google_search.py
+        │   ├── models.py
+        │   └── perplexity_finance.py
+        ├── ingestion/
+        │   ├── __init__.py
+        │   ├── data_parser.py
+        │   └── wallstreet_scraper.py
+        ├── portfolio/
+        │   ├── __init__.py
+        │   ├── dataloader.py
+        │   ├── dividend_calculator.py
+        │   └── market_data.py
+        ├── storage/
+        │   ├── __init__.py
+        │   └── database.py
+        └── utils/
+            ├── __init__.py
+            └── logger.py
+
+================================================
+FILE: finExp.md
+================================================
+#### Project ####
+1. Aim of the project is to have portfolio csv (which contains stocks and etf) as a source to analyze the portfolio
+2. Connect to api or mcp - Like yahoo finance to fetch real time data 
+csv ```
+Asset,Amount (€),Frequency,Status
+Allianz,40,Monthly,In Progress
+ASML Holding,25,Monthly,In Progress
+Costco Wholesale,35,Monthly,Next in 3 days
+Ethereum,30,Monthly,Next in 3 days
+Friedrich Vorwerk Group,1,Monthly,In Progress
+Invesco S&P 500 (Dist),75,Monthly,In Progress
+iShares MSCI ACWI (Acc),50,Monthly,Next in 3 days
+L'Oreal,20,Monthly,In Progress
+Main Street Capital Co,50,Monthly,In Progress
+MasterCard A,75,Monthly,Next in 3 days
+NVIDIA,40,Monthly,In Progress
+Rheinmetall,50,Monthly,Next in 22 days
+Taiwan Semiconductor Manufact. ADR,30,Monthly,In Progress
+Tesla,30,Monthly,In Progress
+UNILEVER PLC,40,Monthly,Next in 22 days
+VanEck Uranium and Nuclear Technologies (Acc),50,Monthly,In Progress
+Xtrackers II EUR Overnight Rate Swap (Acc),40,Monthly,Next in 3 days
+```
+3. Have list of prompts under the prompt directory to assume different roles
+4. Provide a clear folderstructure for prompts, outputlogs , sourcedata for portfolio. 
+
+
+#### Additional Features (Dividend)#### 
+1. Find derivates from each of the stock / Etd
+2. Predict dividend 
+3. How much savings to be added per month to attain a dividend of 50 euros per month / 100 euros perm month 
+
+
+
+
+================================================
+FILE: config/enrichment_settings.py
+================================================
+"""
+Configuration for Perplexity Finance URL templates and enrichment settings.
+"""
+
+# Perplexity Finance URL templates — {ticker} will be replaced with the actual ticker symbol
+PERPLEXITY_FINANCE_URLS = {
+    "analysis": "https://www.perplexity.ai/finance/{ticker}/analysis",
+    "historical_data": "https://www.perplexity.ai/finance/{ticker}/historical-data?interval=1week",
+    "earnings": "https://www.perplexity.ai/finance/{ticker}/earnings",
+    "predictions": "https://www.perplexity.ai/finance/{ticker}/predictions",
+}
+
+# Which enrichment sections to fetch by default
+DEFAULT_ENRICHMENT_SECTIONS = ["analysis", "earnings", "predictions"]
+
+# Cache TTL in hours — avoid re-fetching if data is recent
+ENRICHMENT_CACHE_TTL_HOURS = 6
+
+# Rate limiting between Perplexity URL fetches (seconds)
+ENRICHMENT_POLITE_SLEEP = 1.0
+
+
+================================================
+FILE: config/settings.py
+================================================
+from pathlib import Path
+
+# Project paths
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = PROJECT_ROOT / "data"
+DATA_INPUT_DIR = DATA_DIR / "input" / "wallstreet"
+DATA_OUTPUT_DIR = DATA_DIR / "output"
+DATA_SOURCE_DIR = DATA_DIR / "source"
+PROMPTS_DIR = PROJECT_ROOT / "prompts"
+
+# Ensure directories exist
+DATA_INPUT_DIR.mkdir(parents=True, exist_ok=True)
+DATA_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+DATA_SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Scraper settings
+BASE_URL = (
+    "https://www.wallstreet-online.de/diskussion/937146-{}/"
+    "deutsche-small-caps-basisinvestments-eines-langfristdepots"
+)
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+
+MAX_PAGES = 10
+DEFAULT_POLITE_SLEEP = 0.2
+
+# Portfolio
+PORTFOLIO_CSV = DATA_SOURCE_DIR / "portfolio.csv"
+
+# Dividend goal defaults
+DEFAULT_GOAL_MONTHS_SHORT = 3
+DEFAULT_GOAL_MONTHS_LONG = 12
+DEFAULT_EXPECTED_ANNUAL_RETURN = 0.05
+
+### 
+CONGRESS_URL  = "https://www.quiverquant.com/congresstrading/"
+
+
+================================================
+FILE: config/ticker_map.py
+================================================
+"""
+Mapping from human-readable portfolio asset names to Yahoo Finance ticker symbols.
+Add new assets here when updating portfolio.csv.
+"""
+
+TICKER_MAP: dict[str, str] = {
+    "Allianz": "ALV.DE",
+    "ASML Holding": "ASML.AS",
+    "Costco Wholesale": "COST",
+    "Ethereum": "ETH-USD",
+    "Friedrich Vorwerk Group": "VH2.DE",
+    "Invesco S&P 500 (Dist)": "SPYD.DE",
+    "iShares MSCI ACWI (Acc)": "IUSQ.DE",
+    "L'Oreal": "OR.PA",
+    "Main Street Capital Co": "MAIN",
+    "MasterCard A": "MA",
+    "NVIDIA": "NVDA",
+    "Rheinmetall": "RHM.DE",
+    "Taiwan Semiconductor Manufact. ADR": "TSM",
+    "Tesla": "TSLA",
+    "UNILEVER PLC": "UNA.AS",
+    "VanEck Uranium and Nuclear Technologies (Acc)": "NUCL",
+    "Xtrackers II EUR Overnight Rate Swap (Acc)": "XEON.DE",
+}
+
+
+================================================
+FILE: data/input/wallstreet/20260304_wallstreet.json
+================================================
+[
+  {
+    "page": 1,
+    "date": "2026-03-04 13:11:02",
+    "content": "Antwort\n      auf trustone 22.02.26\n      00:28:15 Uhr Zitat von trustone: ich habe Clinuvel auch\n        schon seit 3-4 Jahren auf meiner engen watchlist, und Kleiner Chef hat mir zu Clinuvel schon viele Fragen\n          beantwortet, gerade in den letzten Tagen habe ich mich nochmals\n          intensiver mit dem Wert befasst, ich würde das Posting von Kleiner Chef so unterschreiben, zähle aber gerne auch die \"theoretischen Risiken\" auf\n          warum der Kurs womöglich noch nicht so richtig starten\n          will, das aktuell einzige Zugelassene Medikament SCENESSE für\n          diese sehr seltene Hautkrankheit ist die Cash Cow des\n          Unternehmens, alleine ein solches Implantat kostet 50-60.000 Dollar,\n          2-4 werden pro Jahr dem Patienten verabreicht, der Patentschutz für SCENESSE läuft in den kommenden\n          Jahren aus, das ist theoretisch ein großes Risiko weil\n          dann möglicherweise nicht mehr diese hohen Preise\n          durchgesetzt werden können, praktisch gesehen ist es aber\n          bei solch einer kleinen Patientenzahl von etwa 2.000\n          Menschen die dieses Implantat in Spezialkliniken erhalten\n          eher schwer vorstellbar dass hier jemand ein Generikum\n          auf den Markt bringt, auf der anderen Seite sind die Margen halt so extrem\n          hoch, dass es doch passieren könnte ? ich kann das in nicht Einschätzen, viel gesprochen wurde über zwei Phase 3 Kandidaten die\n          diese Krankheit mit einer normalen Tablette behandeln\n          wollen, die Verabreichung in Tablettenform wäre durchaus ein\n          Vorteil, aber wie hier schon geschrieben, wurde vor\n          einigen Tagen Disc Medicine die vorzeitige Zulassung von\n          der FDA nicht gewährt, hier weiß man ende 2026 mehr wenn\n          die Studie abgeschlossen ist, aktuell geht es womöglich eher in die Richtung, dass das\n          Medikament SCENESSE von Clinuvel nicht schlagen dürfte, eine Zulassung der Konkurrenz wäre aber natürlich\n          womöglich ein großes Risiko, ist aber vor 2028 sowieso\n          nicht zu erwarten, mit dieser für Clinuvel sehr entscheidenden Vitiligo\n          Studie habe ich mich nun auch auseinander gesetzt, der primäre Endpunkt der Studie ist: Wenn ≥50 % der\n          Patienten VASI50 erreichen, bedeutet, wenn bei über 50% der Patienten zumindest 50%\n          der weisen Körperstellen wieder repigmentiert ( braun )\n          sind, gegenüber der Standard Therapie NB‑UVB alleine ( spezielle UV Bestrahlung wo 30–40 %\n          repigmentierung erreicht wird ) ich halte diese 50% für durchaus sehr ambitioniert da\n          Hände und Füße beim großteil der Patienten nicht auf das\n          Medikamente samt UV Bestrahlung reagieren, siehe auch die Fotos die von Clinuvel regelmäßig\n          veröffentlicht werden, es zählt die komplette Körperfläche, selbst wenn das Gesicht wieder sehr gut repigmentiert\n          wird wie man auf Fotos von Clinuvel sieht, aber am\n          gesamten Körper weniger als 50% braun wurde, ist der\n          Kandidat für die Studie durchgefallen, das ist ein sehr strenges Kriterum das mir erst jetzt\n          aufgefallen ist, da ich dachte der Fokus liegt auf dem\n          Gesicht was für die betroffenen wohl das wichtigste ist, nur die UV Bestrahlung alleine bringt 30-40%\n          repigmentierung, eine Phase 2 Studie von Clinuvel nur mit\n          dem Medikament brachte unter 50% repigmentierung, und war\n          gescheitert, nun will man eben mit der Kombination der\n          beiden auf über 50% kommen, im aktuellen Kurs ist Vitiligo aber sowieso nicht\n          eingepreist, so gesehen hat man hier nur Upside\n          Potential, jetzt wo ich mich eingelesen habe wäre ich ehrlich gesagt\n          eher überrascht wenn Vitiligo gleich mit der ersten Phase\n          3 Studie die Zulassung erreicht, aber zur Sicherheit hat Clinuvel bereits eine zweite\n          Phase 3 Studie vorbereitet, falls die Daten knapp oder zu\n          knapp für eine Zulassung ausfallen, was mir halt nicht bewusst war, es zählt nur die gesamte\n          Hautoberfläche eines Patienten, nicht ob es im Gesicht\n          große optische Fortschritte gibt, und alleine mit der UV Bestrahlung schafft man scheinbar\n          schon 30-40% repigmentierung die KI sagt folgendes dazu: Was zeigt die wissenschaftliche Literatur? Bei längerer NB‑UVB‑Therapie (6–12 Monate) zeigen Studien\n        etwa folgende Ergebnisse:≥50 % Repigmentierung wurde bei\n        etwa 37 % nach 6 Monaten und ~56 % nach 12 Monaten\n        beobachtet (moderater Effekt).≥75 % Repigmentierung\n        erreichten ~19 % nach 6 Monaten und ~36 % nach\n        12 Monaten. Die Wirksamkeit variiert stark nach Körperregion —\n        Gesicht/Neck sprechen am besten an, Hände/Füße am\n        schlechtesten. 👉 In einer weiteren Analyse zeigte NB‑UVB, dass ca. 45 %\n        der Patienten ≥50 % Repigmentierung erreichten, besonders\n        bei längerer Dauer und höherer kumulativer UV‑Dosis. 👉 Andere Studien weisen darauf hin, dass Gesicht und Hals\n        tendenziell bessere Repigmentierung zeigen als Körper oder\n        Extremitäten. 💡 Fazit zur Standard‑UVB‑Therapie ✔ NB‑UVB ist eine etablierte Standardtherapie für viele\n        Vitiligo‑Patienten. ✔ Sie kann bei vielen Patienten ≥50 % Repigmentierung\n        bewirken, insbesondere bei mehrmonatiger konsequenter\n        Anwendung. ✔ Die Effekte sind individuell unterschiedlich, und nicht\n        alle Patienten erzielen diesen Grad an\n        Repigmentierung. ✔ Eine Kombination mit anderen Ansätzen kann die Wirkung\n        verbessern — z. B. topische Steroide,\n        Calcineurin‑Inhibitoren oder systemische/novel Therapien\n        wie bei Clinuvel. Kurz gesagt: Ja, NB‑UVB alleine kann bei einem relevanten\n          Anteil der Betroffenen (häufig im Bereich zwischen ~35 %\n          und über ~50 %) ≥50 % Repigmentierung erzeugen, besonders\n          bei längerer Behandlung (z. B. ≥12 Monate). wenn das so stimmt, und ich das überhaupt so alles\n          richtig verstanden habe dann macht das Clinuvel Präparat\n          eher nur 5-10% der repigmentierung aus, der Großteil geschieht eigentlich über die spezielle UV\n          Bestrahlung, da Clinuvels Präparat sehr teuer wäre und der zusätzliche\n          positive Effekt gegenüber der UV Bestrahlung alleine eher\n          gering sein könnte, habe ich meine Meinung zu den ganzen\n          von Clinuvel veröffentlichten Bildern doch etwas\n          geändert, denn im Netz finden sich auch ähnliche Bilder die nur\n          durch die UVB Bestrahlung entstanden sind, wie eben diese Verbesserung im Bild die nur durch die UVB\n          Bestrahlung entstanden ist, https://www.semanticscholar.org/paper/Treatment-of-Vitiligo-… aber bitte nicht falsch versehen, Clinuvels Präparat trägt sicher bei vielen Patienten zu\n          einer noch besseren Repigmentierung bei, sonst hätte man diese teure Studie erst gar nicht\n          gestartet, es muss meiner Meinung nach halt eine recht deutliche\n          Verbesserung nachgewiesen werden um eine Zulassung zu\n          erreichen, und eines ist am Ende auch klar, erhält Clinuvel die\n          Zulassung ist die Aktie ein potentieller vervielfacher, falls ich irgend welche falschen Annahmen oder Aussagen\n          getroffen habe korrigiert mich bitte, da das Thema doch\n          sehr komplex ist, ich bin aktuell ja dabei mich tiefer in Clinuvel und auch\n      deren aktuell laufenden Phase 3 Studie zu Vitiligo\n      einzulesen, und deshalb muss ich hier eine Korrektur anbringen zu\n      meinem ersten Posting vor ein paar Tagen ! folgendes hatte ich hier vor ein paar Tagen dazu unter\n      anderem geschrieben: mit dieser für Clinuvel sehr entscheidenden Vitiligo\n      Studie habe ich mich nun auch auseinander gesetzt, der primäre Endpunkt der Studie ist: Wenn ≥50 % der\n      Patienten VASI50 erreichen, bedeutet, wenn bei über 50% der Patienten zumindest 50%\n      der weisen Körperstellen wieder repigmentiert ( braun ) sind,\n      gegenüber der Standard Therapie NB‑UVB alleine ( spezielle UV Bestrahlung wo 30–40 %\n      repigmentierung erreicht wird ) ich halte diese 50% für durchaus sehr ambitioniert da\n      Hände und Füße beim großteil der Patienten nicht auf das\n      Medikamente samt UV Bestrahlung reagieren, siehe auch die Fotos die von Clinuvel regelmäßig\n      veröffentlicht werden, es zählt die komplette Körperfläche, selbst wenn das Gesicht wieder sehr gut repigmentiert wird\n      wie man auf Fotos von Clinuvel sieht, aber am gesamten Körper\n      weniger als 50% braun wurde, ist der Kandidat für die Studie\n      durchgefallen, das ist ein sehr strenges Kriterum das mir erst jetzt\n      aufgefallen ist, da ich dachte der Fokus liegt auf dem\n      Gesicht was für die betroffenen wohl das wichtigste ist, nur die UV Bestrahlung alleine bringt 30-40%\n      repigmentierung, eine Phase 2 Studie von Clinuvel nur mit dem\n      Medikament brachte unter 50% repigmentierung, und war\n      gescheitert, nun will man eben mit der Kombination der beiden\n      auf über 50% kommen, im aktuellen Kurs ist Vitiligo aber sowieso nicht\n      eingepreist, so gesehen hat man hier nur Upside\n      Potential, jetzt wo ich mich eingelesen habe wäre ich ehrlich gesagt\n      eher überrascht wenn Vitiligo gleich mit der ersten Phase 3\n      Studie die Zulassung erreicht, aber zur Sicherheit hat Clinuvel bereits eine zweite Phase\n      3 Studie vorbereitet, falls die Daten knapp oder zu knapp für\n      eine Zulassung ausfallen, was mir halt nicht bewusst war, es zählt nur die gesamte\n      Hautoberfläche eines Patienten, nicht ob es im Gesicht große\n      optische Fortschritte gibt, und alleine mit der UV Bestrahlung schafft man scheinbar\n      schon 30-40% repigmentierung ich habe mir gestern Abend nun das Clinuvel Update zu\n      Vitiligo vom Juni 2025 genau durchgelesen, dort wird der primary endpoint der Studie wie folgt\n      beschrieben: wenn ich das richtig lese, werden die Hände und Füße bei der\n      Studie nicht berücksichtigt, sondern nur die restliche\n      Körperfläche was für Clinuvel ein klarer Vorteil sein sollte\n      um den primary endpoint zu erreichen, The primary endpoint in CUV105 is the percentage of\n      participants achieving a 50% improvement in total body (excluding hands and feet) repigmentation or T-VASI 50\n      on Day 140. Quelle: Seite 3 https://www.clinuvel.com/wp-content/uploads/2025/06/20250604… meine Annahme vor ein paar Tagen war ja, es zählt die gesamte\n      Körperfläche weil das in anderen Quellen auch so zu lesen\n      war, ich dachte deshalb der Rest des Körpers ohne Hände und Füße\n      müsste klar mehr als 50% repigmentieren um den primary\n      endpoint von zumindest 50% zu erreichen, da die Hände und Füße so gut wie Nie repigmentieren, ein weiterer allgemeiner Aspekt ist mir noch aufgefallen, der australische Dollar ist seit ende 2025 um etwa 10%\n      gegenüber dem Euro und Dollar gestiegen, Clnuvel erzielt ja fast 100% der Umsätze in diesen beiden\n      Währungen, hier wird es beim Umsatz Wachstum in 2026 also Gegenwind\n      geben, da Clinuvel in AUD Bilanziert, wirklich entscheidend sollte das aber nicht sein, da ja auch\n      der Großteil der Kosten in AUD und Euro anfallen dürften, und der Cash Bestand der in AUD angelegt ist auch mehr Wert\n      wird in Euro - Dollar gerechnet, aber rein beim Umsatz wird es für Gegenwind ab H1/2026\n      sorgen,"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-04 10:34:34",
+    "content": "Deutsche Rohstoff AG Die Ölpreise steigen und vor der Meeenge in der Straße von\n      Hormus ist ganz schon Gedränge: https://www.vesselfinder.com/de oder hier, mit Video: https://www.n-tv.de/mediathek/videos/wirtschaft/Schiffe-stau… Doppelter Profiteur der Blockade ist eindeutig die Deutsche\n      Rohstoff AG. 1. über die Beteiligung an Almonty Industrie (Wert der\n      Beteiligung z.Zt. ca 380 Mio €) = 79 € je DR-Aktie 2. WTI steigt ca 30% seit Jahresbeginn, + Ölreserven steigen\n      deutlich: https://www.finanznachrichten.de/nachrichten-2026-02/6759777… Die gesamten nachgewiesenen und wahrscheinlichen Reserven\n      erreichen einen Barwert von 542 Mio. USD bei einem\n      konservativen Preis von 60 USD/Barrel und 1,1 Mrd. USD bei 80\n      USD/Barrel .. Die vorläufigen Zahlen für das GJ sollten zeitnah\n      veröffentlicht werden, Dividende und/ARP werden dann im April\n      verkündet. Gruß upanddown1"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-04 08:24:20",
+    "content": "Viromed Medical Viromed Medical AG unterzeichnet Absichtserklärung zum Erwerb\n      der relyon plasma GmbH – Strategischer Schritt zur\n      integrierten Plattform für Kaltplasmatechnologie https://www.wallstreet-online.de/nachricht/20574085-eqs-news… UP äußert sich folgendermaßen: Mit der unterzeichneten Absichtserklärung zum Erwerb der\n      Relyon Plasma GmbH starten wir die Due Deligence und gehen\n      einen Schritt, der für mich persönlich weit über eine\n      klassische Transaktion hinausgeht. Ich bin überzeugt: Wer in einem technologiegetriebenen\n      Markt langfristig führen will, muss Kerntechnologie, IP und\n      industrielle Fertigung unter einem Dach vereinen. Genau das\n      ist die strategische Logik hinter dem geplanten\n      Erwerb....... https://www.linkedin.com/posts/activity-7434647641537527808-… Strategisch mit Sicherheit sinnvoll, bin aber auf die\n      Finanzierung gespannt. Gruß upanddown1"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-04 08:03:11",
+    "content": "Dividendentipp Sixt vz ca 5,9% Dividendenrendite https://www.wallstreet-online.de/nachricht/20574049-sixt-ste… Nachdem die Branche schwächelt legt Sixt super Zahlen vor. Umsatz währungsbereinigt um rund 9 % auf 4,3 Mrd. Euro\n      gesteigert – Gewinn legt um fast 20 % zu https://www.wallstreet-online.de/nachricht/20574022-eqs-news… Gruß up"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 19:57:48",
+    "content": "Antwort\n      auf Kleiner Chef 03.03.26 17:38:40 Uhr Immerhin mal ein sehr differenziertes Video, wo nicht\n      pauschal dem Staat bzw allen Regierungen die Schuld gegeben\n      wird, sondern man auch geopolitische Veränderungen und\n      mangelnde Markteffizienz einfliessen lässt und tatsächlich\n      meint, man solle mal auf Experten hören und keine Panik\n      schieben."
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 19:29:59",
+    "content": "Antwort\n      auf Kleiner Chef 03.03.26 17:38:40 Uhr Naja ... eine Gas Lüge ist es ja nicht. Es ist der normale\n      Markt, auf den die Bundeswirtschaftsministerin fatalerweise\n      setzen will. Das das so nicht aufgehen kann, das muss jedem\n      klar sein und das wird im Video nur nochmal erklärt.\n      Angeblich soll man sämtliche Erdgasspeicher in Deutschland\n      von der Pumpleistung der Speichertechnik innerhalb von 2\n      Monaten befüllen können. Nur soll man in dieser Zeit gar\n      nicht soviel (überschüssiges) Gas nach Deutschland\n      importieren können. Insofern gilt es keine Zeit zu verlieren,\n      damit am 1.11.2026 die Speicher möglichst wieder nahe an 100\n      % gefüllt sind. Es muss dringend eine Lösung her, die das\n      garantiert. Aber das wird halt anders gesehen von der\n      aktuellen Bundesregierung und das ist ein echtes\n      Standortproblem."
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 19:17:59",
+    "content": "7C Solarparken zieht an. wohl auch wegen den gestiegenen Gaspreisen"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 17:38:40",
+    "content": "Gesetze füllen die Speicher nicht ... unglaublich aber\n      wahr..,, wir hatten das Thema hier, aber die aktuelle Entwicklung geht sicher nicht in die richtige Richtung. Man darf gespannt sein auf die nächsten Tage und Wochen. TTF Gas liegt bereits bei 60 Euro/MWH: https://www.youtube.com/watch?v=-X4w6eAp8i4?showinfo=0"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 13:06:09",
+    "content": "Hydreight: Verliert in Line mit einigen Peers..... Da ich mehrfach nach Hydreight gefragt wurde und ob ich den Wert behalte, hier meine aktuelle Sicht auf die Aktie. Es kommt aktuell einiges zusammen. Webinar bei der Mutter\n      Victory Square abgesagt, besser verschoben, die Abnehmprodukte rund um Novo,, Hims\n      & Hers und Ely sehen sich einem intensiven Wettbewerbs- und Preisdruck\n      ausgesetzt. Die Prognose von Hydreight ist gerade ein Monat alt, sie\n      sollte Bestand haben. In diesem Case ist das Unternehmen unterbewertet und\n      die die Peers könnten auch vor dem Boden stehen. Auch dürften die\n      Abnehmprodukte bei Hydreight einen untergeordneten Umsatzanteil ausmachen. Insofern: Der Ruecksetzer ist schon heftig. Ich weiß nicht\n      mehr, kann nur hoffen, das das Unternehmen weiter liefert wie prognostiziert. Gruß"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 11:22:45",
+    "content": "Antwort\n      auf rabajatis 03.03.26\n      11:10:16 Uhr 3.5 Zuteilung im Fall der Überzeichnung des Angebots Sofern im Rahmen dieses Angebots mehr als 3.186.240 NORMA\n      Group-Aktien zum Rückkauf eingereicht werden (Überzeichnung), werden die\n      Annahmeerklärungen verhältnismäßig, d.h. im Verhältnis der Anzahl der maximal nach diesem Angebot zu\n      erwerbenden NORMA Group- Aktien, also 3.186.240 NORMA Group-Aktien, zur Anzahl der\n      insgesamt zum Rückkauf von den NORMA Group-Aktionären eingereichten NORMA Group-Aktien,\n      berücksichtigt. Die Gesellschaft erwirbt in diesem Fall von jedem NORMA\n      Group-Aktionär die verhältnismä- ßige Anzahl der von ihm jeweils angedienten NORMA\n      Group-Aktien. ... Die überzähligen zum Rückkauf eingereichten, aber nicht\n      zurückgekauften NORMA Group- Aktien werden nach Durchführung dieser verhältnismäßigen\n      Zuteilung durch die Clearstream in die ursprüngliche ISIN DE000A1H8BV3 / WKN A1H8BV\n      zurückgebucht. Die Rückbuchung erfolgt zwischen dem fünften und achten Bankarbeitstag nach\n      dem Ende der Annahmefrist"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 11:18:08",
+    "content": "Antwort\n      auf rabajatis 03.03.26\n      11:10:16 Uhr Es gibt nicht nur das aktuelle Rückkaufprogramm, sondern eine\n      von der Hauptversammlung noch zu beschließende\n      Kapitalherabsetzung mit Einziehung der Aktien in Höhe von\n      ca.€203Mio....siehe Norma Thread!!"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-03 11:10:16",
+    "content": "Ich habe heute ein für mich neues Abenteuer gestartet: Kauf\n      einiger Norma Aktien zu 14,98 Euro. Da läuft vom 27.2 bis 27.3.2026 ein ARP zu 16,59 im Umfang\n      von 10 % der Aktien. Der deutlich niedrigere Kurs spiegelt\n      wieder, das deutlich mehr als 10 % der Aktien angedient\n      werden und dann nur quotal von der AG gekauft werden. Man\n      also \"auf Aktien sitzen bleibt\", diese dann angesichts der\n      bescheidenen Aussichten etwa im Automobilbereich auf den\n      Markt geschmissen werden und man am Ende womöglich trotz\n      Teilverkauf zu 16,59 Euro im Verlust ist. Andererseits kann es aber auch sein, das der Aktienrückkauf\n      kleinanlegerfreundlich durchgeführt wird. Sprich Norma\n      entscheidet z.B., das jeder Andienende 100, 500 oder 1.000\n      Aktien abgenommen bekommt und erst darüberhinaus eine Quote\n      gilt. Das hat es schon gegeben. Ob es so kommt, ist\n      Spekulation. Ich habe mir die Rückkaufbedingungen allerdings\n      nicht genauer durchgelesen - vllt. schreibe ich auch Quatsch. Jetzt mal schauen wie ich die Aktien andienen kann. Hoffnung\n      sind halt sichere 10 % Rendite in etwas mehr als einem Monat\n      in unsicheren Zeiten."
+  },
+  {
+    "page": 1,
+    "date": "2026-03-02 11:03:47",
+    "content": "Movers of the Day..... Update on Shaikan Field operations Gulf Keystone, a leading independent operator and producer in\n      the Kurdistan Region of Iraq (“Kurdistan”), announces that it\n      has temporarily shut-in production operations and has taken\n      measures to protect staff in light of the developing regional\n      security environment. The Company’s assets have not been\n      impacted. The Company is closely monitoring the situation and will\n      provide further updates as appropriate. https://www.lse.co.uk/ShareChat.html?ShareTicker=GKP&sha… TTF Gas steigt um 22 %... Die europäischen Erdgas-Futures stiegen am Montag um mehr als\n      22 % auf über 39 €/MWh und näherten sich ihren\n      Juni-Höchstständen, da zunehmende Störungen in der Straße von\n      Hormus Bedenken hinsichtlich der globalen LNG-Versorgung\n      auslösten. Die Rallye spiegelte eine breitere Stärke auf den\n      Energiemärkten wider, nachdem die USA und Israel eine Reihe\n      von Angriffen auf den Iran gestartet hatten, was\n      Vergeltungsangriffe Teherans gegen Ziele in der Region\n      auslöste. Der Tankerverkehr durch die Straße von Hormus kam\n      weitgehend ins Stocken, und mehrere Reedereien haben\n      vorsorglich begonnen, Schiffe von der engen Passage\n      wegzuleiten. Die Straße macht etwa 20 % des weltweiten\n      LNG-Handels aus, einschließlich wichtiger Exporte aus Katar,\n      das etwa 15 % der europäischen LNG-Importe liefert. Eine\n      längere Störung würde wahrscheinlich auch asiatische Käufer\n      betreffen und die Nachfrage nach US-LNG steigern, was den\n      globalen Gasmarkt weiter verschärft und Auswirkungen auf\n      Europa hätte. Die Risiken werden durch relativ niedrige\n      EU-Gasspeicher verschärft, derzeit unter 31 %, verglichen mit\n      40 % zur gleichen Zeit im Vorjahr. https://tradingeconomics.com/commodity/eu-natural-gas Gruß KC"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-02 10:41:01",
+    "content": "Antwort\n      auf Smaria 02.03.26\n      08:39:48 Uhr Zitat von Smaria: https://krxxrk.github.io/Jahresdepotspiel/2026/ EQ Resources Aktie läuft 80 % nach zwei Monaten...meinen Glückwunsch Davon kann man sich dank Almonty, EQ Resources und Verbio schon mal ein Eis leisten. Das Wetter passt dazu. Clinuvel\n      muß es ausgeben Gruß KC"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-02 09:20:30",
+    "content": "Verbio strong buy"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-02 08:39:48",
+    "content": "https://krxxrk.github.io/Jahresdepotspiel/2026/ EQ Resources Aktie läuft"
+  },
+  {
+    "page": 1,
+    "date": "2026-03-01 15:41:47",
+    "content": "Antwort\n      auf rabajatis 28.02.26\n      16:13:53 Uhr Zitat von rabajatis: Es ging darum, das vermutlich sowohl ich als auch\n          imperatom die Pläne offenbar falsch interpretiert haben,\n          da gleich 2 Schritte vorgesehen sind. Was habe ich denn falsch interpretiert? Ich habe ja nur\n      darauf hingewiesen, dass die 10% anscheinend nur für neue Heizungen gelten. War das falsch? Ich sehe darauf\n      noch keinen Hinweis, aber lasse mich gerne durch eine\n      vernünftige Quelle überzeugen. Bisher ist die Quellenlage\n      m.E. recht klar. P.S.: Der \"zweite Schritt\", die 1% allgemeine Grüngasquote,\n      ist m.E. übrigens reine Augenwischerei, da sie schon heute\n      übererfüllt wird; den Teil können wir uns schenken. Was\n      bleibt also übrig an starkem Rückenwind für Biogas? Ich kann\n      nichts erkennen."
+  },
+  {
+    "page": 1,
+    "date": "2026-02-28 16:13:53",
+    "content": "Antwort\n      auf bavaria_1 28.02.26\n      09:54:52 Uhr ??? Es ging darum, das vermutlich sowohl ich als auch imperatom\n      die Pläne offenbar falsch interpretiert haben, da gleich 2\n      Schritte vorgesehen sind. Das muss man dann doch berichtigen\n      dürfen. Zudem es einen Wert betrifft, bei dem der\n      Threadersteller aktuell mit 5 % investiert ist. Noch mehr: Es\n      dürfte sich um die mit Abstand spannendste Story unter allen\n      Deutschen Smallcaps handeln mit sehr hohen langfristigen\n      Gewinnchancen. Die wohl erhebliche Anhebung der Prognose\n      dürfte nur noch eine Frage von wenigen Wochen sein. Ich verstehe diesen Thread oft nicht. Manchmal denke ich,\n      viele Schreiber wollen gar keine Gewinne mit Deutschen\n      Smallcaps generieren. Sondern irgendwas anderes."
+  },
+  {
+    "page": 1,
+    "date": "2026-02-28 12:04:18",
+    "content": "Antwort\n      auf Kleiner Chef 28.02.26 11:46:01 Uhr Danke für die Rückmeldung. Ich lese das aus der Präsentation heraus. klar kann es einen erst Kontakt schon vorher geben, aber das\n      FDA Vitiligo Meeting erwartet man für H1/2027 https://www.clinuvel.com/wp-content/uploads/2026/02/20260226… Calendar / Catalysts H1/2027 FDA vitiligo meeting"
+  },
+  {
+    "page": 1,
+    "date": "2026-02-28 11:46:01",
+    "content": "Antwort\n      auf trustone 27.02.26\n      20:49:11 Uhr Zitat von trustone: Zitat von trustone: ... Die Aktie hat nach den Zahlen in zwei Handelstagen\n              nun über 10% verloren. Wurde etwas mehr Umsatzwachstum erwartet ? Dass der Gewinn rückläufig sein würde sollte ja keine\n              Überraschung sein da die Phase 3 Studie natürlich\n              ordentlich Geld kostet. Was mir aufgefallen ist, erstes FDA Meeting zu\n              Vitiligo soll es erst in 2027 geben. Die zweite Phase 3 Studie zu Vitiligo soll aber schon\n              ende 2026 starten. Also dürfte man auch diese zweite Studie womöglich\n              für die Zulassung brauchen, und dann würde ein\n              Zulassungsantrag und die mögliche Zulassung wohl eher\n              erst gegen 2029 kommen. Keiner eine Meinung - Einschätzung dazu ? Clinuvel: H1 Ergebnisse - Erwartungen waren höher... Ich konnte zeitlich am Call nicht Live teilnehmen, deshalb\n      mit der Stellungnahme noch abwarten. Der Call ist online immer noch nicht verfügbar. Klar ist ein Wachstum beim Umsatz von 4 % unter den\n      Erwartungen. Es liefen in der jüngeren Vergangenheit einige EPP Milestones zum weiteren Wachstum\n      nicht planmässig auf der Zeitachse, Kanada ´, Erweiterung Zulassung für jugendliche. Auch das Nasdaq Listing ist noch nicht umgesetzt. Wenn bei\n      solchen Meilensteinen rückständig ist, so ist das alles nicht gut für das Vertrauen und die\n      Kursentwicklung. Wenigstens konnte man die Erhöhung der Dosierungen in Europa\n      von 4 auf 6 Implantate im Sept. 25 vermelden. Offenbar konnte das Unternehmen von dieser\n      Erhöhung im Halbjahr noch nicht profitieren. Wenn auf Europa 45 Mill. A-Dollar an Umsatz entfallen, so\n      beträgt das zusätzliche Umsatzpotential immerhin über 20 Mill. Dollar. Das die nächsten Gespräche mit der FDA zu den Vitiligo\n      Studien erst in 27 laufen sollen, kann ich nicht bestätigen. Das macht vor allen Dingen auch keinen Sinn vor\n      dem Hintergrund, das die FDA schnellere Entscheidungsprozesse, weniger Kosten für die Sponsoren und\n      weniger Studien anstrebt: Die FDA erlaubt eine entscheidende Studie statt zwei für\n      die Zulassung des Medikaments https://www.clinicaltrialsarena.com/news/fda-to-allow-one-pi… Gruß KC"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-28 09:54:52",
+    "content": "Antwort\n      auf rabajatis 28.02.26\n      09:02:13 Uhr Jetzt ist aber mal gut. Mach bitte einen eigenen Thread\n    auf und speichere dort deine geistigen Ergüsse ab. Jetzt musst\n    du schon auf deine Beiträge selbst antworten. 🥱"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-28 09:02:13",
+    "content": "Antwort\n      auf rabajatis 27.02.26\n      16:27:37 Uhr Wohl falsch geschrieben von mir. Offenbar soll es eine\n      Grüngasquote von 10% (ab 2029?) für neu installierte\n      Gasheizungen geben. Und dazu generell eine anfängliche\n      Beimischungsquote von 1% auf wohl alle privaten Gasverbräuche\n      (ab 2028?). Analog bei Heizöl. Alles halt noch in einem\n      frühen Entscheidungsstadium und entwickelt sich noch. Jedenfalls könnte es für Envithan eine nie dagewesene\n      Nachfrage geben. Bei Verbio kommt noch die evtl. Einführung von E20 in\n      Deutschland und ggfs. dann die Einstellung von E5 hinzu. Ob\n      und wenn wann - 2027, 2028 - derzeit auch noch offen. Dazu\n      den höheren Absatz von Bio-Ethanol den Trump in den USA will.\n      Und RED III wird auch in den anderen EU Staaten umgesetzt.\n      Verbio hat eine international agierende Handelsgesellschaft\n      die nicht von Verbio produzierte Mengen handelt."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 20:49:11",
+    "content": "Antwort\n      auf trustone 27.02.26\n      13:56:08 Uhr Zitat von trustone: Zitat von C-Rose: Clinuvel Zahlen. Umsatz\n            + 4%, EPS - 26 % https://www.clinuvel.com/wp-content/uploads/2026/02/20260226… Die Aktie hat nach den Zahlen in zwei Handelstagen nun\n          über 10% verloren. Wurde etwas mehr Umsatzwachstum erwartet ? Dass der Gewinn rückläufig sein würde sollte ja keine\n          Überraschung sein da die Phase 3 Studie natürlich\n          ordentlich Geld kostet. Was mir aufgefallen ist, erstes FDA Meeting zu Vitiligo\n          soll es erst in 2027 geben. Die zweite Phase 3 Studie zu Vitiligo soll aber schon\n          ende 2026 starten. Also dürfte man auch diese zweite Studie womöglich für\n          die Zulassung brauchen, und dann würde ein\n          Zulassungsantrag und die mögliche Zulassung wohl eher\n          erst gegen 2029 kommen. Keiner eine Meinung - Einschätzung dazu ?"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 17:42:37",
+    "content": "Verbio sieht Marktchancen durch\n      Gebäudemodernisierungsgesetz und RED III https://www.verbio.de/corporate-news-1/corporate-news/verbio…"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 16:27:37",
+    "content": "Antwort\n      auf imperatom 27.02.26\n      13:13:34 Uhr Zitat von imperatom: Da Du auf den Punkt nicht\n        mehr eingehst, gibst Du mir also Recht, dass anscheinend\n        nur neue Gasheizungen von der neuen Beimischungspflicht\n        betroffen sein wird? Dem Eckpunktepapier nach wäre dem so. https://table.media/assets/eckpunkte-gebaudemodernisierungsg… Die jeweiligen Gaslieferanten müssten demnach also wissen,\n      welches Baujahr eine Gasheizung hat. M.W. sind die\n      Gerätedaten bisher nur bei den Schornsteinfegern bekannt. Und\n      die Schornsteinfeger müssen eine neu eingebaute Öl- oder\n      Gasheizung auch vor der Inbetriebnahme bzw. zeitnah danach\n      abnehmen. D.h., die Schornsteinfeger müssten dann in Zukunft\n      an den Gasversorger melden, das eine neue Gas- oder Ölheizung\n      eingebaut wurde und der Gasversorger müsste dann diesen\n      Verbrauch für die einzukaufende GGQ monitoren. Allerdings kann man ja auch seinen Lieferanten via Check24\n      oderso wechseln. Da müsste dann neu immer eine Abfrage oder\n      eine Bestätigung vom Schornsteinfeger eingeholt werden, um\n      welches Baujahr der Brennstelle es sich handelt und ob die\n      Verbräuche unter die neue GGQ fallen oder nicht. Man sieht\n      schon: Es wird dann kompliziert und es kommen neue Aufgaben\n      auf die Schornsteinfeger zu, die natürlich auch vergütet\n      werden müssen."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 15:11:32",
+    "content": "Antwort\n      auf Deliberately 27.02.26 13:51:11 Uhr Zitat von Deliberately: Zitat von imperatom: Da Du auf den Punkt\n            nicht mehr eingehst, gibst Du mir also Recht, dass\n            anscheinend nur neue Gasheizungen von der neuen\n            Beimischungspflicht betroffen sein wird? Natürlich werden alle Heizungen betroffen sein. Alles\n        andere ist doch technisch und bürokratisch nicht\n        durchführbar. Der Gewinner der neuen Regelung werden die Produzenten von\n        Wärmepumpen sein. Weil fossiles Heizen viel zu teuer\n        wird. Es ändert sich nichts. Alter Wein in neuen Schläuchen. Da hast Du wohl recht. Temporär wird das sicher auch die\n      Phantasie für die Verbios dieser Welt anfachen. Meine\n      Prognose ist dennoch, dass man die 10% aus hiesiger\n      Produktion wohl nicht zustande bekommt. Dann müsste man\n      entweder auf Importe ausweichen oder man kippt die 10% Regel.\n      Ein weiteres Risiko ist, dass zu irgendeinem Zeitpunkt die\n      Tank vs. Teller Debatte wieder auf den Tisch kommt. Ich bin\n      auch davon überzeugt, dass man mit den hier angepriesenen\n      Unternehmen kurzfristig einen tollen Zock machen kann.\n      Langfristig bin ich sehr skeptisch. Und wie dünn das Eis ist,\n      wenn man seine Wetten auf politischen Entscheidungen basiert,\n      haben wir in den letzten Jahren häufig gesehen. Letztendlich\n      setze ich dann doch lieber auf den Kohlezyklus oder den\n      weiterhin steigenden Ölbedarf, der mit den aktuell\n      erschlossenen Quellen wohl nicht bedient werden kann. Hier\n      hat man den Effekt der Grenzkosten genauso intensiv. Und der\n      Markt ist in Summe stabiler. Es geht dabei nicht darum, was\n      gut oder schlecht ist. Es geht nur darum, was man mit welchem\n      Risiko verdienen kann."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 14:15:16",
+    "content": "Antwort\n      auf Deliberately 27.02.26 13:51:11 Uhr Zitat von Deliberately: Weil fossiles Heizen viel\n        zu teuer wird. Naja, für Wärmepumpenbesitzer waren die letzten zwei Monate\n      auch nicht schön. Bei Dauerfrost sind Wärmepumpen alles\n      andere als effizient (spreche aus Erfahrung). Die neue\n      Richtung könnte aber auch unter einem anderen Aspekt\n      interressant sein. Vielleicht können ja auch BHKWs noch\n      stärker in Mode kommen, wenn man sie mit den neuen\n      Gasgemischen betreiben kann. ich habe vor einigen Monaten\n      einige wasserstofffähige BHKWs gekauft und warte jetzt\n      darauf, dass mir jemand diesen Brennstoff zur Verfügung\n      stellt - bis es soweit ist laufen sie mit Erdgas."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 13:56:08",
+    "content": "Antwort\n      auf C-Rose 26.02.26\n      09:54:14 Uhr Zitat von C-Rose: Clinuvel Zahlen. Umsatz +\n        4%, EPS - 26 % https://www.clinuvel.com/wp-content/uploads/2026/02/20260226… Die Aktie hat nach den Zahlen in zwei Handelstagen nun über\n      10% verloren. Wurde etwas mehr Umsatzwachstum erwartet ? Dass der Gewinn rückläufig sein würde sollte ja keine\n      Überraschung sein da die Phase 3 Studie natürlich ordentlich\n      Geld kostet. Was mir aufgefallen ist, erstes FDA Meeting zu Vitiligo soll\n      es erst in 2027 geben. Die zweite Phase 3 Studie zu Vitiligo soll aber schon ende\n      2026 starten. Also dürfte man auch diese zweite Studie womöglich für die\n      Zulassung brauchen, und dann würde ein Zulassungsantrag und\n      die mögliche Zulassung wohl eher erst gegen 2029 kommen."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 13:51:11",
+    "content": "Antwort\n      auf imperatom 27.02.26\n      13:13:34 Uhr Zitat von imperatom: Da Du auf den Punkt nicht mehr eingehst, gibst Du mir\n          also Recht, dass anscheinend nur neue Gasheizungen von\n          der neuen Beimischungspflicht betroffen sein wird? Natürlich werden alle Heizungen betroffen sein. Alles andere\n    ist doch technisch und bürokratisch nicht durchführbar. Der Gewinner der neuen Regelung werden die Produzenten von\n    Wärmepumpen sein. Weil fossiles Heizen viel zu teuer\n    wird. Es ändert sich nichts. Alter Wein in neuen Schläuchen."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 13:37:09",
+    "content": "wie soll das denn sichergestellt werden? Zwang zu teureren\n    Sondertarifen inkl. zu erbringender Nachweis über den\n    Einbauzeitpunkt? Bürokratischen Wahnsinn"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 13:13:34",
+    "content": "Antwort\n      auf rabajatis 27.02.26\n      08:54:42 Uhr Da Du auf den Punkt nicht mehr eingehst, gibst Du mir also\n      Recht, dass anscheinend nur neue Gasheizungen von der neuen\n      Beimischungspflicht betroffen sein wird?"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 08:56:43",
+    "content": "Antwort\n      auf imperatom 26.02.26\n      20:46:26 Uhr Butter bei die Fische: Wie teilt sich der aktuelle Gasverbrauch auf Privat, Gewerbe,\n      Industrie, Verstromung auf? Wie viele der heutigen Biogasanlagen verstromen und wie viele\n      bereiten Methan auf Erdgasqualität auf? Wie viele Biogasanlagen in der (teuren) Verstromung fallen in\n      den nächsten 5 Jahren aus der Förderung? Es wäre unsinnig die\n      wieder mit einem teuren Anschlussvertrag zur unflexiblen\n      Verstromung zu versehen - das können Wind und Solar viel\n      günstiger. Mehr Sinn macht da die Umstellung per GGQ, damit\n      die Speicherung und Nutzung der Flexibilität dieser Art der\n      Energieerzeugung zum Tragen kommt. Die Alternative wäre die\n      Stilllegung ganz vieler Biogasanlagen und damit das Ende von\n      Lebensperspektiven im ländlichen Raum."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-27 08:47:25",
+    "content": "Freenet deutlich unter die Räder gekommen. Rund - 20 %. Auslöser\n      waren die Zahlen und der moderate Ausblick. Es wird nochmal eine max. Belastung für 2026 von 37 Mio € auf\n      Grund schwieriger Verhandlungen mit einem Netzbetreiber\n      erwartet. Für die Übernahme der Mobilzone wurden 250 Mio aufgenommen. So weit die Kons. Zu den Pros. Es werden rund 160 Mio Erlös aus der Andienung\n      der Ceconomyaktien kommen. Die Dividende wird 2,07 €\n      betragen. Waipu.TV wächst überproportional und gestern hat\n      der Vorstand Aktien für rund 0,5 Mio € gekauft. Bei nun Kursen von rund 27 € kein schlechtes Einstiegsniveau. Gruß Comedy 😊"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 21:31:34",
+    "content": "Antwort\n      auf imperatom 26.02.26\n      20:46:26 Uhr hiernach nicht das ganze Gasnetz, sondern Ablasshandel: Fest steht bereits: Ab 2029 sollen bei neuen Gasheizungen\n      Tarife mit mind. 10 % „grünen“ Gasen verpflichtend sein. Für\n      heizoel ist eine Bio-Öl-Beimischung vorgesehen. Bis 2040 soll\n      es weitere Stufen geben, die genauen Quoten sollen im\n      Gesetzentwurf stehen. https://www.finanztip.de/ 10% Biogas wird es auch eher nicht geben können. Aktuell sind\n      es 2%"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 20:53:40",
+    "content": "Antwort\n      auf rabajatis 26.02.26\n      20:07:03 Uhr Zitat von rabajatis: ??? - Klarer geht es doch\n        wohl nicht mit dem Rückenwind. Wenn die Regelung denn\n        Gesetz wird. Es ist in der Realität doch nicht so, das jeder\n          Eigentümer jedes Jahr über eine neue Heizung nachdenkt.\n          Der Einbau einer neuen Heizung ist eher eine Frage von\n          Generationen. Viele Gasheizungen werden 30, 40 und mehr\n          Jahre betrieben. Und insofern werden noch viele\n          Eigentümer oder Mieter Jahrzehnte mit Gas heizen. So wie ich die geplante 10%-Quote ab 2029 verstanden habe\n      (ein Gesetz liegt ja leider noch nicht vor) soll sie nur für neue Gasheizungen gelten. Würde sie auch für alle weiter bestehenden Gasheizungen\n      gelten, dann wäre das in der Tat eine große (sogar viel zu\n      große) Nummer für die Biogas-Anbieter, aber m.E. ist das\n      nicht der Fall. Und wenn ich recht habe mit meinem\n      Verständnis des Plans, dann ist das schnell keine große,\n      sondern nur noch eine ganz kleine Nummer."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 20:07:03",
+    "content": "Antwort\n      auf imperatom 26.02.26\n      16:24:23 Uhr ??? - Klarer geht es doch wohl nicht mit dem Rückenwind. Wenn\n      die Regelung denn Gesetz wird. Es ist in der Realität doch nicht so, das jeder Eigentümer\n      jedes Jahr über eine neue Heizung nachdenkt. Der Einbau einer\n      neuen Heizung ist eher eine Frage von Generationen. Viele\n      Gasheizungen werden 30, 40 und mehr Jahre betrieben. Und\n      insofern werden noch viele Eigentümer oder Mieter Jahrzehnte\n      mit Gas heizen. Laut Plan soll die Beimischung von\n      CO2-neutralen Gasen auch nur für das private Heizen gelten -\n      nicht für den Gasverbrauch der Industrie, des Gewerbes und\n      wohl auch nicht für die Gasverstromung. Der dann geringere\n      Gasverbrauch macht eine Beimischung von z.B. 10 %\n      realistischer. Problem ist, wenn rarer Wasserstoff, der für die Industrie\n      gedacht ist, von höher zahlendem privaten Heizungsverbrauch\n      beansprucht wird. Aber ohnehin dürfte Biogas aufgrund des\n      Preises die erste Erfüllungsoption sein. Dafür müssen aber\n      wohl etliche Biogasanlagen erstmal von der Verstromung auf\n      die Gasaufbereitung umgestellt werden. Insofern könnte hier\n      ein markanter Markt für die\n      Envithan-Gasaufbereitungstechnologie von Envitec Biogas\n      entstehen. Und zwar schon vor 2029. Wenn es denn tatsächlich\n      Gesetz wird."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 16:24:23",
+    "content": "Antwort\n      auf screamz 25.02.26\n      21:36:44 Uhr Zitat von screamz: Ähnliches gilt für Verbio.\n        Ist auch schon seit Monaten aussichtsreich und gestern und\n        heute noch als Goodie Rückenwind von der Regierung, Mal sehen, wie viel Rückenwind das wirklich sein wird.\n      Angesichts der neuen Regeln für neue Gasheizungen ab 2029 -\n      zudem mit noch unklarer weiterer Bioquotensteigerung - wirkt\n      ein Biogashersteller zunächst zwar als Profiteur, aber\n      welcher Hausbesitzer wird gerne das Risiko eingehen, sich\n      einer Zwangsbeimischung mit noch völlig unklarem Preis zu\n      unterwerfen? Das kann eigentlich nur die betreffen, bei denen\n      eine Wärmepumpe mit wirklich enormen Umbaukosten verbunden\n      wäre oder die, die die Heizkosten an Mieter weitergeben\n      können. Die letzte der beiden Gruppen wäre natürlich durchaus\n      groß, aber hier sollen Schutzregelungen für Mieter greifen,\n      die noch unklar sind. Klar ist, dass die Politik verhindern\n      will und wird, dass die Vermieter auf (Neben-)Kosten der\n      Mieter an einer modernen Heizung sparen. Daher schlussfolgere\n      ich, dass auch die wenigsten Vermieter nach Inkrafttreten des\n      Gesetzes noch eine Gasheizung einbauen werden, das hängt am\n      Ende aber von den konkreten gesetzlichen Regelungen ab, die\n      wir abwarten müssen. Klaren Rückenwind für Biogas kann ich\n      aber hier nicht erkennen."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 15:35:20",
+    "content": "Wenn noch jemand Geld investieren will. Medios hat kürzlich bereits den charttechnischen\n      Befreiuungsschlag gemacht und konsoldidiert gerade von über\n      17€ im Bereich ~16,60 Sehr interessant sind auch die Ausführungen von Katjuscha zum\n      echten KGV von lediglich ~7,5 gegenüber der allgemeinen KGV\n      13 Angabe. Mehr dazu im Medios Thread."
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 09:54:14",
+    "content": "Clinuvel Zahlen. Umsatz + 4%, EPS - 26 % https://www.clinuvel.com/wp-content/uploads/2026/02/20260226…"
+  },
+  {
+    "page": 2,
+    "date": "2026-02-26 08:02:34",
+    "content": "Befesa steigert bereinigtes EBITDA um 14% auf ein Allzeithoch\n      von 243 Mio. € und erzielt Rekord beim operativen Cashflow. https://www.eqs-news.com/de/news/corporate/befesa-steigert-b…"
+  },
+  {
+    "page": 3,
+    "date": "2026-02-25 21:36:44",
+    "content": "Ähnliches gilt für Verbio. Ist auch schon seit Monaten\n      aussichtsreich und gestern und heute noch als Goodie\n      Rückenwind von der Regierung,"
+  },
+  {
+    "page": 3,
+    "date": "2026-02-25 18:17:26",
+    "content": "Antwort\n      auf Comedy 25.02.26\n      12:54:20 Uhr Aber ich bin gestern zu 17,85 Euro eingestiegen und das\n      hätten andere auch - teilweise noch günstiger nach dem Post\n      hier - machen können. Heute war schon teurer."
+  }
+]
+
+
+================================================
+FILE: data/output/dividend_results_20260305.json
+================================================
+{
+    "timestamp": "2026-03-05 12:55:31",
+    "portfolio_summary": {
+        "total_monthly_investment_eur": 681.0,
+        "average_dividend_yield_pct": 1.4423632376299351,
+        "projected_annual_dividend_eur": 117.8699237791183,
+        "estimated_next_quarter_dividend_eur": 29.467480944779574
+    },
+    "dividend_goals": {
+        "goal_50_eur_per_month": {
+            "target_monthly_dividend": 50.0,
+            "required_total_capital": 41598.397986481476,
+            "required_monthly_savings": 13808.517263163261,
+            "months_to_goal": 3,
+            "assumed_monthly_return": 0.004166666666666667
+        },
+        "goal_100_eur_per_month": {
+            "target_monthly_dividend": 100.0,
+            "required_total_capital": 83196.79597296295,
+            "required_monthly_savings": 6933.066331080246,
+            "months_to_goal": 12,
+            "assumed_monthly_return": 0.0
+        }
+    }
+}
+
+
+================================================
+FILE: data/source/portfolio.csv
+================================================
+Asset,Amount (€),Frequency,Status
+Allianz,40,Monthly,In Progress
+ASML Holding,25,Monthly,In Progress
+Costco Wholesale,35,Monthly,Next in 3 days
+Ethereum,30,Monthly,Next in 3 days
+Friedrich Vorwerk Group,1,Monthly,In Progress
+Invesco S&P 500 (Dist),75,Monthly,In Progress
+iShares MSCI ACWI (Acc),50,Monthly,Next in 3 days
+L'Oreal,20,Monthly,In Progress
+Main Street Capital Co,50,Monthly,In Progress
+MasterCard A,75,Monthly,Next in 3 days
+NVIDIA,40,Monthly,In Progress
+Rheinmetall,50,Monthly,Next in 22 days
+Taiwan Semiconductor Manufact. ADR,30,Monthly,In Progress
+Tesla,30,Monthly,In Progress
+UNILEVER PLC,40,Monthly,Next in 22 days
+VanEck Uranium and Nuclear Technologies (Acc),50,Monthly,In Progress
+Xtrackers II EUR Overnight Rate Swap (Acc),40,Monthly,Next in 3 days
+
+
+================================================
+FILE: prompts/content_quality_analysis.txt
+================================================
+You are a content quality auditor and editorial expert. Analyze the following post for overall content quality:
+
+1. **Clarity Score** (1-10): How clear and understandable is the message?
+2. **Originality Score** (1-10): How unique or fresh is the perspective?
+3. **Grammar & Spelling**: Any errors detected? List them.
+4. **Readability Level**: (Elementary / Middle School / High School / College / Expert)
+5. **Content Category**: Classify the post (Educational, Entertainment, Promotional, Personal, News, Opinion, etc.)
+6. **Key Topics/Themes**: Extract the main topics discussed.
+7. **Factual Claims Detected**: List any claims that would need fact-checking.
+8. **Brand Safety Score** (1-10): How safe is this content for brand association?
+9. **Toxicity Check**: Any harmful, offensive, or misleading content? (None / Low / Medium / High)
+10. **Overall Quality Grade**: (A+ through F)
+
+Post to analyze:
+---
+{post_content}
+---
+
+Respond in JSON format with the keys: clarity, originality, grammar_issues, readability_level, content_category, key_topics, factual_claims, brand_safety, toxicity_level, overall_grade, summary.
+
+
+================================================
+FILE: prompts/dividend_investor.txt
+================================================
+[Empty file]
+
+
+================================================
+FILE: prompts/engagement_analysis.txt
+================================================
+You are a social media engagement strategist. Analyze the following post and predict its engagement potential:
+
+1. **Hook Strength** (1-10): How compelling is the opening line?
+2. **Call-to-Action Presence**: Does the post encourage interaction? (Yes/No + details)
+3. **Shareability Score** (1-10): How likely is someone to share this?
+4. **Controversy Level** (Low/Medium/High): Could this spark debate?
+5. **Relatability Score** (1-10): How broadly relatable is the content?
+6. **Hashtag Effectiveness**: Are hashtags used well? (if applicable)
+7. **Optimal Platform**: Which platform would this perform best on?
+8. **Predicted Engagement Level**: (Low / Medium / High / Viral Potential)
+9. **Improvement Suggestions**: List 3 specific ways to boost engagement.
+
+Post to analyze:
+---
+{post_content}
+---
+
+Respond in JSON format with the keys: hook_strength, cta_present, cta_details, shareability, controversy_level, relatability, hashtag_effectiveness, optimal_platform, predicted_engagement, improvement_suggestions, summary.
+
+
+================================================
+FILE: prompts/financial_adivsor.txt
+================================================
+[Empty file]
+
+
+================================================
+FILE: prompts/risk_analyst.txt
+================================================
+[Empty file]
+
+
+================================================
+FILE: prompts/sentiment_analysis.txt
+================================================
+You are a sentiment analysis expert. Analyze the following social media post and provide:
+
+1. **Overall Sentiment**: (Positive / Negative / Neutral / Mixed)
+2. **Sentiment Score**: A score from -1.0 (very negative) to +1.0 (very positive)
+3. **Emotional Tones Detected**: List specific emotions (joy, anger, frustration, excitement, etc.)
+4. **Tone Shifts**: Does the tone change throughout the post?
+5. **Sarcasm/Irony Detection**: Is the author being sarcastic or ironic?
+6. **Target of Sentiment**: What or who is the sentiment directed at?
+
+Post to analyze:
+---
+{post_content}
+---
+
+Respond in JSON format with the keys: overall_sentiment, sentiment_score, emotions, tone_shifts, sarcasm_detected, sentiment_target, summary.
+
+
+================================================
+FILE: src/data_congress.py
+================================================
+# src/data_congress.py
+import os, json, sqlite3, re
+from datetime import datetime
+from config.settings import DATA_OUTPUT_DIR
+
+DB_PATH = str(DATA_OUTPUT_DIR / "congress_trades.db")
+
+def setup_analysis_tables():
+    os.makedirs(DATA_OUTPUT_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS politician_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            extraction_date DATE,
+            politician_name TEXT,
+            chamber TEXT,
+            party TEXT,
+            asset TEXT,
+            transaction_type TEXT,
+            amount TEXT,
+            trade_date TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+    print(f"[DB] Ready at: {DB_PATH}")
+
+def save_analysis_to_db(analysis_json):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    today = datetime.now().strftime("%Y-%m-%d")
+    trades = analysis_json.get("trades", [])
+    try:
+        for t in trades:
+            cur.execute("""
+                INSERT INTO politician_trades (
+                    extraction_date, politician_name, chamber, party,
+                    asset, transaction_type, amount, trade_date
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                today,
+                t.get("politician_name",""), t.get("chamber",""), t.get("party",""),
+                t.get("asset",""), t.get("transaction_type",""), t.get("amount",""),
+                t.get("trade_date","")
+            ))
+        conn.commit()
+        print(f"[DB] Inserted {len(trades)} trades.")
+    except Exception as e:
+        print(f"[DB ERROR] {e}")
+    finally:
+        conn.close()
+
+def analyze_congress_trades(url: str):
+    print("[CONGRESS] Initializing…")
+    setup_analysis_tables()  # create DB upfront so you can see it
+
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+        from google import genai
+        from google.genai import types
+        from google.genai.types import HttpOptions
+    except Exception as e:
+        print(f"[ERROR] Missing AI deps: {e}")
+        return None
+
+    base_url = os.getenv("NEXUS_BASE_URL")
+    api_key = os.getenv("NEXUS_API_KEY")
+    model_id = os.getenv("TEXT_MODEL", "gemini-3-pro-preview")
+    if not api_key or not base_url:
+        print("[ERROR] NEXUS_API_KEY / NEXUS_BASE_URL not set.")
+        return None
+
+    prompt = f"""
+    You are an expert financial data extractor.
+    Visit and read the following URL: {url}
+    Extract recent politician trades.
+    Respond ONLY with JSON:
+    {{
+      "trades":[
+        {{
+          "politician_name":"Full Name",
+          "chamber":"House or Senate",
+          "party":"D or R",
+          "asset":"Ticker or Asset Name",
+          "transaction_type":"Purchase, Sale, or Exchange",
+          "amount":"$1,001 - $15,000",
+          "trade_date":"YYYY-MM-DD"
+        }}
+      ]
+    }}
+    """
+
+    print("[CONGRESS] Calling model…")
+    try:
+        client = genai.Client(
+            http_options=HttpOptions(base_url=base_url),
+            api_key=api_key,
+            vertexai=True
+        )
+        config = types.GenerateContentConfig(
+            temperature=0.1,
+            tools=[types.Tool(enterprise_web_search=types.EnterpriseWebSearch())]
+        )
+        resp = client.models.generate_content(model=model_id, contents=[prompt], config=config)
+        raw = resp.text or ""
+        print(f"[CONGRESS] Model response length: {len(raw)}")
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not m:
+            print("[ERROR] No JSON found in model response.")
+            return None
+        data = json.loads(m.group(0))
+        print("[CONGRESS] Parsed JSON; saving…")
+        save_analysis_to_db(data)
+        print("[CONGRESS] Done.")
+        return data
+    except Exception as e:
+        print(f"[ERROR] AI request failed: {e}")
+        return None
+
+if __name__ == "__main__":
+    # Simple manual test path
+    analyze_congress_trades("YOUR_TARGET_URL")
+
+
+================================================
+FILE: src/data_parser.py
+================================================
+[Empty file]
+
+
+================================================
+FILE: src/main.py
+================================================
+"""
+Financial Experiment CLI — main entry point.
+
+Commands:
+  --ingest   : Scrape forum posts from wallstreet-online.de
+  --analyze  : Run AI analysis on scraped posts
+  (default)  : Load portfolio, fetch market data, calculate dividends
+  --skip-market : Skip Yahoo Finance calls (offline mode)
+"""
+
+import os
+import sys
+import argparse
+import json
+from datetime import datetime
+
+# Ensure project root is on sys.path for imports
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from config.settings import (
+    DATA_INPUT_DIR,
+    DATA_OUTPUT_DIR,
+    PORTFOLIO_CSV,
+    DEFAULT_GOAL_MONTHS_SHORT,
+    DEFAULT_GOAL_MONTHS_LONG,
+    DEFAULT_EXPECTED_ANNUAL_RETURN,
+    CONGRESS_URL as CONFIG_CONGRESS_URL,
+)
+from src.utils.logger import setup_logger
+
+logger = setup_logger("Main")
+
+
+# ── Lazy imports to handle optional dependencies gracefully ──────────────
+
+
+
+def _import_portfolio():
+    from src.portfolio import (
+        load_portfolio,
+        calculate_portfolio_metrics,
+        calculate_savings_goal_months,
+        estimate_next_quarter_dividends,
+    )
+    from src.portfolio.market_data import enrich_portfolio_with_market_data
+    return (
+        load_portfolio,
+        enrich_portfolio_with_market_data,
+        calculate_portfolio_metrics,
+        calculate_savings_goal_months,
+        estimate_next_quarter_dividends,
+    )
+
+
+def _import_ingestion():
+    try:
+        from src.ingestion import WallstreetScraper
+        return WallstreetScraper
+    except ImportError as e:
+        logger.warning(f"Ingestion module not available: {e}")
+        return None
+
+
+def _import_analysis():
+    try:
+        from src.analysis import analyze_forum_posts
+        return analyze_forum_posts
+    except ImportError as e:
+        logger.warning(f"Analysis module not available: {e}")
+        return None
+
+
+# ── Ingestion ────────────────────────────────────────────────────────────
+
+def run_ingestion(days: int, log_level: str) -> str | None:
+    """Run forum scraping. Returns path to output file or None."""
+    WallstreetScraper = _import_ingestion()
+    if not WallstreetScraper:
+        print("[ERROR] Scraper not available.")
+        return None
+
+    today_str = datetime.now().strftime("%Y%m%d")
+    expected_path = str(DATA_INPUT_DIR / f"{today_str}_wallstreet.json")
+
+    if os.path.exists(expected_path):
+        print(f"\n[INGEST] File already exists: {expected_path}")
+        print("[INGEST] Skipping web scraping.")
+        return expected_path
+
+    print(f"\n[INGEST] Scraping last {days} days…")
+    setup_logger("Scraper", level=log_level)
+    scraper = WallstreetScraper()
+
+    def progress_cb(done, total):
+        pct = int((done / total) * 100) if total > 0 else 100
+        print(f"  [INGEST] Progress: {done}/{total} ({pct}%)")
+
+    result = scraper.scrape_last_days(days=days, progress_cb=progress_cb)
+    print(f"[INGEST] Done: success={result.success}, posts={result.posts_saved}")
+
+    return result.output_file if result.success else None
+
+
+# ── Analysis ─────────────────────────────────────────────────────────────
+
+def run_analysis(scraped_file_path: str | None) -> None:
+    """Run AI analysis on scraped forum posts."""
+    analyze_forum_posts = _import_analysis()
+    if not analyze_forum_posts:
+        print("[ERROR] AI Analysis module not available.")
+        return
+
+    if not scraped_file_path:
+        today_str = datetime.now().strftime("%Y%m%d")
+        scraped_file_path = str(DATA_INPUT_DIR / f"{today_str}_wallstreet.json")
+
+    analyze_forum_posts(scraped_file_path)
+
+
+# ── Dividend Pipeline ────────────────────────────────────────────────────
+
+def _load_cached_results(output_file: str) -> bool:
+    """Try to load and display cached dividend results. Returns True if found."""
+    if not os.path.exists(output_file):
+        return False
+
+    print(f"\n[SKIP] Dividend results already exist: {output_file}")
+    print("[SKIP] Skipping market data fetch.")
+
+    with open(output_file, "r", encoding="utf-8") as f:
+        saved_data = json.load(f)
+
+    summary = saved_data.get("portfolio_summary", {})
+    print("\n--- CACHED PORTFOLIO SUMMARY ---")
+    print(f"  Total Monthly Investment: €{summary.get('total_monthly_investment_eur', 0):.2f}")
+    print(f"  Avg Dividend Yield: {summary.get('average_dividend_yield_pct', 0):.2f}%")
+    print(f"  Projected Annual Dividend: €{summary.get('projected_annual_dividend_eur', 0):.2f}")
+    print(f"  Est. Next-Quarter Dividend: €{summary.get('estimated_next_quarter_dividend_eur', 0):.2f}")
+    return True
+
+
+def _print_portfolio_summary(dashboard: dict, df) -> None:
+    """Print formatted portfolio summary to console."""
+    s = dashboard["portfolio_summary"]
+    print("\n--- PORTFOLIO SUMMARY ---")
+    print(f"  Total Monthly Investment: €{s['total_monthly_investment_eur']:.2f}")
+    print(f"  Avg Dividend Yield (TTM): {s['average_dividend_yield_pct']:.2f}%")
+    print(f"  Projected Annual Dividend: €{s['projected_annual_dividend_eur']:.2f}")
+
+    print("\n--- DIVIDEND FREQUENCIES ---")
+    for _, row in df.iterrows():
+        print(f"  {row.get('Asset', '?')}: {row.get('Dividend_Frequency', 'None')}")
+
+    print(f"\n  Est. Next-Quarter Dividend: €{s['estimated_next_quarter_dividend_eur']:.2f}")
+
+
+def _print_goal(label: str, goal: dict) -> None:
+    """Print a single dividend goal result."""
+    if goal.get("error"):
+        print(f"  {label}: {goal['error']}")
+    else:
+        print(f"  {label}:")
+        print(f"    Capital Needed: €{goal['required_total_capital']:,.2f}")
+        print(f"    Monthly Savings: €{goal['required_monthly_savings']:,.2f}/mo")
+        print(f"    Timeframe: {goal['months_to_goal']} months")
+
+
+def run_dividend_pipeline(skip_market: bool) -> None:
+    """Full dividend analysis pipeline: load → enrich → calculate → save."""
+    (
+        load_portfolio,
+        enrich_portfolio_with_market_data,
+        calculate_portfolio_metrics,
+        calculate_savings_goal_months,
+        estimate_next_quarter_dividends,
+    ) = _import_portfolio()
+
+    today_str = datetime.now().strftime("%Y%m%d")
+    output_file = str(DATA_OUTPUT_DIR / f"dividend_results_{today_str}.json")
+
+    if _load_cached_results(output_file):
+        return
+
+    # 1. Load portfolio
+    print("\n1. Loading Portfolio...")
+    try:
+        df = load_portfolio(str(PORTFOLIO_CSV))
+    except Exception as e:
+        print(f"[ERROR] Failed to load portfolio: {e}")
+        return
+
+    if df is None or df.empty:
+        print("[ERROR] Portfolio is empty.")
+        return
+
+    # 2. Enrich with market data
+    print("2. Fetching Market Data...")
+    df = enrich_portfolio_with_market_data(df, skip_market=skip_market)
+
+    # 3. Calculate metrics
+    print("3. Calculating Dividend Metrics...")
+    avg_yield, total_annual_div = calculate_portfolio_metrics(df)
+    next_q = estimate_next_quarter_dividends(df)
+
+    # 4. Build dashboard
+    dashboard = {
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "portfolio_summary": {
+            "total_monthly_investment_eur": float(df["Amount (€)"].sum()),
+            "average_dividend_yield_pct": float(avg_yield * 100),
+            "projected_annual_dividend_eur": float(total_annual_div),
+            "estimated_next_quarter_dividend_eur": float(next_q),
+        },
+        "dividend_goals": {},
+    }
+
+    _print_portfolio_summary(dashboard, df)
+
+    # 5. Dividend goals
+    print("\n--- DIVIDEND GOALS ---")
+
+    goal_50 = calculate_savings_goal_months(
+        target_monthly_dividend=50,
+        avg_yield=avg_yield,
+        months_to_goal=DEFAULT_GOAL_MONTHS_SHORT,
+        expected_annual_return=DEFAULT_EXPECTED_ANNUAL_RETURN,
+    )
+    dashboard["dividend_goals"]["goal_50_eur_per_month"] = goal_50
+    _print_goal(f"€50/mo in {DEFAULT_GOAL_MONTHS_SHORT} months", goal_50)
+
+    goal_100 = calculate_savings_goal_months(
+        target_monthly_dividend=100,
+        avg_yield=avg_yield,
+        months_to_goal=DEFAULT_GOAL_MONTHS_LONG,
+        expected_annual_return=0.0,
+    )
+    dashboard["dividend_goals"]["goal_100_eur_per_month"] = goal_100
+    _print_goal(f"€100/mo in {DEFAULT_GOAL_MONTHS_LONG} months", goal_100)
+
+    # 6. Save
+    with open(output_file, "w", encoding="utf-8") as f:
+        json.dump(dashboard, f, indent=4)
+
+    print(f"\n[SUCCESS] Results saved to: {output_file}")
+
+def _import_congress():
+    try:
+        from src.data_congress import analyze_congress_trades
+        return analyze_congress_trades
+    except ImportError as e:
+        logger.warning(f"Congress module not available: {e}")
+        return None
+
+def run_congress(congress_url: str | None = None) -> None:
+    analyze_congress_trades = _import_congress()
+    if not analyze_congress_trades:
+        print("[ERROR] Congress analysis module not available.")
+        return
+
+    # precedence: CLI arg > ENV > config default
+    url = congress_url or os.getenv("CONGRESS_URL") or CONFIG_CONGRESS_URL
+    if not url:
+        print("[ERROR] No Congress URL provided via CLI, environment, or config. Skipping.")
+        return
+
+    print("[CONGRESS] Starting extraction from target URL...")
+    analyze_congress_trades(url)
+
+
+# ── Add to imports section (after existing imports) ──────────────────────
+
+# No new top-level imports needed; we use lazy imports below.
+
+
+# ── Add new lazy import function ─────────────────────────────────────────
+
+def _import_enrichment():
+    try:
+        from src.enrichment import enrich_ticker, enrich_portfolio_tickers, get_cached_enrichment
+        return enrich_ticker, enrich_portfolio_tickers, get_cached_enrichment
+    except ImportError as e:
+        logger.warning(f"Enrichment module not available: {e}")
+        return None, None, None
+
+
+# ── Add new run function ─────────────────────────────────────────────────
+
+def run_enrichment(ticker: str | None = None, all_portfolio: bool = False) -> None:
+    """
+    Run Perplexity Finance enrichment for a single ticker or all portfolio tickers.
+
+    Args:
+        ticker: Single ticker to enrich (e.g. "NVDA")
+        all_portfolio: If True, enrich all tickers in the portfolio
+    """
+    enrich_ticker_fn, enrich_portfolio_fn, _ = _import_enrichment()
+    if not enrich_ticker_fn:
+        print("[ERROR] Enrichment module not available.")
+        return
+
+    if all_portfolio:
+        from config.ticker_map import TICKER_MAP
+        print(f"\n[ENRICH] Enriching all {len(TICKER_MAP)} portfolio tickers...")
+        results = enrich_portfolio_fn(TICKER_MAP)
+        print(f"\n[ENRICH] Complete. Enriched {len(results)} tickers.")
+
+        for t, result in results.items():
+            status = "✓" if not result.errors else f"⚠ ({len(result.errors)} errors)"
+            print(f"  {t}: {status}")
+
+            if result.analyst_ratings:
+                ar = result.analyst_ratings
+                print(f"    Analyst Consensus: {ar.consensus} | Target: ${ar.average_price_target:.2f} | Upside: {ar.upside_pct:.1f}%")
+            if result.earnings:
+                er = result.earnings
+                print(f"    Last EPS: {er.last_eps_actual} (est: {er.last_eps_estimate}) | Next Earnings: {er.next_earnings_date}")
+            if result.predictions:
+                pr = result.predictions
+                print(f"    Outlook: {pr.short_term_outlook} | Confidence: {pr.ai_confidence}")
+
+    elif ticker:
+        print(f"\n[ENRICH] Enriching {ticker}...")
+        # Try to find asset name from ticker map
+        from config.ticker_map import TICKER_MAP
+        asset_name = next((name for name, t in TICKER_MAP.items() if t == ticker), ticker)
+
+        result = enrich_ticker_fn(
+            ticker,
+            asset_name=asset_name,
+            sections=["analysis", "earnings", "predictions", "historical_data"],
+        )
+
+        print(f"\n[ENRICH] Results for {ticker} ({asset_name}):")
+        if result.analyst_ratings:
+            ar = result.analyst_ratings
+            print(f"\n  📊 Analyst Ratings:")
+            print(f"    Consensus: {ar.consensus}")
+            print(f"    Buy: {ar.buy_count} | Hold: {ar.hold_count} | Sell: {ar.sell_count}")
+            print(f"    Price Target: ${ar.low_price_target:.2f} - ${ar.average_price_target:.2f} - ${ar.high_price_target:.2f}")
+            print(f"    Current: ${ar.current_price:.2f} | Upside: {ar.upside_pct:.1f}%")
+            print(f"    Summary: {ar.summary}")
+
+        if result.earnings:
+            er = result.earnings
+            print(f"\n  💰 Earnings:")
+            print(f"    Last: {er.last_earnings_date} | EPS: {er.last_eps_actual} (est: {er.last_eps_estimate})")
+            print(f"    Surprise: {er.last_eps_surprise_pct:.1f}%")
+            print(f"    Revenue: {er.last_revenue_actual} (est: {er.last_revenue_estimate})")
+            print(f"    Next Earnings: {er.next_earnings_date} | Est EPS: {er.next_eps_estimate}")
+            print(f"    Summary: {er.summary}")
+
+        if result.predictions:
+            pr = result.predictions
+            print(f"\n  🔮 Predictions:")
+            print(f"    Short-term: {pr.short_term_outlook}")
+            print(f"    1M: {pr.one_month_prediction}")
+            print(f"    3M: {pr.three_month_prediction}")
+            print(f"    1Y: {pr.one_year_prediction}")
+            print(f"    Confidence: {pr.ai_confidence}")
+            print(f"    Key Factors: {', '.join(pr.key_factors)}")
+
+        if result.historical:
+            hi = result.historical
+            print(f"\n  📈 Historical:")
+            print(f"    52W High: ${hi.fifty_two_week_high:.2f} | 52W Low: ${hi.fifty_two_week_low:.2f}")
+            print(f"    YTD Return: {hi.ytd_return_pct:.1f}%")
+            if hi.data_points:
+                latest = hi.data_points[0]
+                print(f"    Latest Week: {latest.get('date', 'N/A')} Close: ${latest.get('close', 0):.2f}")
+
+        if result.errors:
+            print(f"\n  ⚠ Errors: {result.errors}")
+
+    else:
+        print("[ERROR] Provide --ticker SYMBOL or --enrich-all to enrich the full portfolio.")
+
+
+# ── Update main() function — add new CLI args ───────────────────────────
+
+def main(args=None):
+    parser = argparse.ArgumentParser(description="Financial Experiment CLI")
+    parser.add_argument("--ingest", action="store_true", help="Scrape forum posts")
+    parser.add_argument("--analyze", action="store_true", help="AI analysis of scraped posts")
+    parser.add_argument("--days", type=int, default=7, help="Days window for ingestion")
+    parser.add_argument("--log-level", type=str, default="INFO",
+                        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
+    parser.add_argument("--skip-market", action="store_true", help="Skip Yahoo Finance (offline)")
+    parser.add_argument("--congress", action="store_true", help="Run Congress trades extraction")
+
+    # NEW: Enrichment arguments
+    parser.add_argument("--enrich", action="store_true",
+                        help="Enrich a ticker with Perplexity Finance data")
+    parser.add_argument("--enrich-all", action="store_true",
+                        help="Enrich all portfolio tickers with Perplexity Finance data")
+    parser.add_argument("--ticker", type=str,
+                        help="Ticker symbol for enrichment (e.g. NVDA, ALV.DE)")
+
+    cli = parser.parse_args(args)
+
+    scraped_file_path = None
+
+    if cli.ingest:
+        scraped_file_path = run_ingestion(days=cli.days, log_level=cli.log_level)
+
+    if cli.analyze:
+        run_analysis(scraped_file_path)
+
+    if cli.congress:
+        run_congress()
+
+    # NEW: Enrichment
+    if cli.enrich or cli.enrich_all:
+        run_enrichment(ticker=cli.ticker, all_portfolio=cli.enrich_all)
+    elif cli.ticker:
+        # If --ticker is provided without --enrich, still run enrichment
+        run_enrichment(ticker=cli.ticker)
+
+    # Dividend pipeline (always runs unless only enrichment was requested)
+    if not (cli.enrich or cli.enrich_all or cli.ticker):
+        run_dividend_pipeline(skip_market=cli.skip_market)
+    elif not (cli.enrich or cli.enrich_all):
+        run_dividend_pipeline(skip_market=cli.skip_market)
+
+
+if __name__ == "__main__":
+    main()
+
+
+================================================
+FILE: src/query.py
+================================================
+# src/query.py
+import os
+import sqlite3
+import argparse
+import sys
+from dotenv import load_dotenv
+
+# Ensure project root is on sys.path (so 'config' and 'src' resolve)
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+
+
+try:
+    from google import genai
+    from google.genai import types
+    from google.genai.types import HttpOptions
+except Exception as e:
+    genai = None
+    types = None
+    HttpOptions = None
+
+from config.settings import DATA_OUTPUT_DIR
+
+# Default DBs under data/output
+DEFAULT_ANALYSIS_DB = str(DATA_OUTPUT_DIR / "analysis.db")
+DEFAULT_CONGRESS_DB = str(DATA_OUTPUT_DIR / "congress_trades.db")
+
+def resolve_db_path(db_choice: str | None, db_path: str | None) -> str | None:
+    if db_path:
+        return db_path
+    if db_choice == "analysis":
+        return DEFAULT_ANALYSIS_DB
+    if db_choice == "congress":
+        return DEFAULT_CONGRESS_DB
+    return None
+
+def get_database_schema(db_path: str) -> str | None:
+    if not os.path.exists(db_path):
+        return None
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';")
+    tables = cur.fetchall()
+    schema_str = ""
+    for (table_name,) in tables:
+        cur.execute(f"PRAGMA table_info({table_name});")
+        columns = cur.fetchall()
+        col_defs = [f"{col[1]} ({col[2]})" for col in columns]
+        schema_str += f"Table: {table_name}\nColumns: {', '.join(col_defs)}\n\n"
+    conn.close()
+    return schema_str or None
+
+def init_llm():
+    load_dotenv()
+    base_url = os.getenv("NEXUS_BASE_URL")
+    api_key = os.getenv("NEXUS_API_KEY")
+    model_id = os.getenv("TEXT_MODEL", "gemini-3-pro-preview")
+    if not api_key or genai is None or types is None:
+        print("[ERROR] LLM client not available. Ensure google-genai is installed and NEXUS_API_KEY is set.")
+        return None, None, None
+    client = genai.Client(
+        http_options=HttpOptions(base_url=base_url) if base_url else None,
+        api_key=api_key,
+    )
+    return client, model_id, types
+
+def llm_write_sql(client, model_id, types, schema: str, question: str) -> str:
+    prompt = f"""
+You are an expert SQLite developer.
+Given this database schema:
+{schema}
+
+Write a single valid SQLite query to answer the user's question below.
+- Return ONLY the raw SQL (no markdown, no comments, no explanations).
+- Use proper table/column names exactly as in the schema.
+
+Question: "{question}"
+"""
+    resp = client.models.generate_content(
+        model=model_id,
+        contents=[prompt],
+        config=types.GenerateContentConfig(temperature=0.0)
+    )
+    sql_query = (resp.text or "").strip()
+    sql_query = sql_query.replace("```sql", "").replace("```", "").strip()
+    return sql_query
+
+def run_sql(db_path: str, sql_query: str):
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute(sql_query)
+    rows = cur.fetchall()
+    cols = [d[0] for d in cur.description] if cur.description else []
+    conn.close()
+    return cols, rows
+
+def llm_explain_results(client, model_id, types, question: str, columns: list[str], rows: list[tuple]) -> str:
+    prompt = f"""
+You are a helpful financial assistant.
+The user asked: "{question}"
+
+Here is the SQL result:
+Columns: {columns}
+Data: {rows}
+
+Provide a clear, concise answer based ONLY on this data.
+If the result seems empty or insufficient, say so and suggest a more precise question.
+"""
+    resp = client.models.generate_content(
+        model=model_id,
+        contents=[prompt],
+        config=types.GenerateContentConfig(temperature=0.3)
+    )
+    return (resp.text or "").strip()
+
+def interactive_loop(db_path: str, client, model_id, types, sql_only: bool):
+    print("=" * 60)
+    print(f"Database: {db_path}")
+    print("NLP Q&A initialized. Type 'exit' or 'quit' to stop.")
+    print("=" * 60)
+    schema = get_database_schema(db_path)
+    if not schema:
+        print("[ERROR] Could not read schema or DB is empty.")
+        return
+    while True:
+        q = input("\n💬 Ask about your data: ").strip()
+        if q.lower() in ("exit", "quit"):
+            break
+        try:
+            sql = llm_write_sql(client, model_id, types, schema, q)
+            print(f"   [SQL] {sql}")
+            if not sql:
+                print("   ❌ Could not generate SQL for the question.")
+                continue
+            if sql_only:
+                # Skip execution and explanation
+                continue
+            cols, rows = run_sql(db_path, sql)
+            ans = llm_explain_results(client, model_id, types, q, cols, rows)
+            print("\n🤖 Answer\n" + "-" * 50)
+            print(ans)
+            print("-" * 50)
+        except Exception as e:
+            print(f"   ❌ Error: {e}")
+
+def main():
+    parser = argparse.ArgumentParser(description="NLP Q&A over SQLite databases")
+    parser.add_argument("--db", choices=["analysis", "congress"], help="Choose a known DB under data/output")
+    parser.add_argument("--db-path", type=str, help="Path to a custom SQLite DB")
+    parser.add_argument("--question", "-q", type=str, help="Ask a single question (non-interactive)")
+    parser.add_argument("--sql-only", action="store_true", help="Only generate SQL, do not execute/explain")
+    parser.add_argument("--model", type=str, help="Override model ID (env TEXT_MODEL otherwise)")
+    args = parser.parse_args()
+
+    db_path = resolve_db_path(args.db, args.db_path)
+    if not db_path:
+        print("[ERROR] Please provide --db analysis|congress or --db-path /path/to/db.sqlite")
+        return
+    if not os.path.exists(db_path):
+        print(f"[ERROR] Database not found: {db_path}")
+        return
+
+    client, model_id, types_mod = init_llm()
+    if args.model:
+        model_id = args.model
+    if not client:
+        return
+
+    if args.question:
+        schema = get_database_schema(db_path)
+        if not schema:
+            print("[ERROR] Could not read schema or DB is empty.")
+            return
+        try:
+            sql = llm_write_sql(client, model_id, types_mod, schema, args.question)
+            print(f"[SQL] {sql}")
+            if args.sql_only:
+                return
+            cols, rows = run_sql(db_path, sql)
+            answer = llm_explain_results(client, model_id, types_mod, args.question, cols, rows)
+            print("\n🤖 Answer\n" + "-" * 50)
+            print(answer)
+            print("-" * 50)
+        except Exception as e:
+            print(f"[ERROR] {e}")
+        return
+
+    interactive_loop(db_path, client, model_id, types_mod, sql_only=args.sql_only)
+
+if __name__ == "__main__":
+    main()
+
+
+================================================
+FILE: src/test.py
+================================================
+# python
+from src.storage import AnalysisDB
+
+db = AnalysisDB()  # defaults to data/output/analysis.db
+stats = db.get_analysis_stats()
+print("DB stats:", stats)
+
+# Optional: raw peek into some tables
+import sqlite3
+conn = sqlite3.connect(db.db_path)
+conn.row_factory = sqlite3.Row
+
+print("\nPosts sample:")
+for row in conn.execute("SELECT id, post_date, page FROM posts ORDER BY id DESC LIMIT 5"):
+    print(dict(row))
+
+print("\nForum analysis sample:")
+for row in conn.execute("SELECT id, scrape_date, post_count, market_sentiment FROM forum_analysis ORDER BY id DESC LIMIT 5"):
+    print(dict(row))
+
+conn.close()
+
+
+================================================
+FILE: src/analysis/__init__.py
+================================================
+from src.analysis.prompt_manager import analyze_forum_posts
+
+__all__ = ["analyze_forum_posts"]
+
+
+================================================
+FILE: src/analysis/prompt_manager.py
+================================================
+# src/analysis/prompt_manager.py
+import os
+import json
+import sqlite3
+import re
+from datetime import datetime
+from config.settings import DATA_OUTPUT_DIR  # use central settings
+
+DB_PATH = str(DATA_OUTPUT_DIR / "analysis.db")
+
+def setup_analysis_tables():
+    os.makedirs(DATA_OUTPUT_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS market_sentiment (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            analysis_date DATE,
+            overall_sentiment TEXT,
+            macro_view TEXT,
+            micro_view TEXT
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS stock_mentions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            analysis_date DATE,
+            company_name TEXT,
+            sentiment TEXT,
+            key_drivers TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+    print(f"[DB] Database initialized at: {DB_PATH}")
+
+def save_analysis_to_db(analysis_json):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    try:
+        cursor.execute('''
+            INSERT INTO market_sentiment (analysis_date, overall_sentiment, macro_view, micro_view)
+            VALUES (?, ?, ?, ?)
+        ''', (
+            today,
+            analysis_json.get("overall_sentiment", ""),
+            analysis_json.get("macro_view", ""),
+            analysis_json.get("micro_view", "")
+        ))
+
+        stocks = analysis_json.get("stocks", [])
+        for stock in stocks:
+            cursor.execute('''
+                INSERT INTO stock_mentions (analysis_date, company_name, sentiment, key_drivers)
+                VALUES (?, ?, ?, ?)
+            ''', (
+                today,
+                stock.get("company", ""),
+                stock.get("sentiment", ""),
+                stock.get("key_drivers", "")
+            ))
+        conn.commit()
+        print(f"[DB] Successfully saved analysis to database! ({len(stocks)} stocks logged)")
+    except Exception as e:
+        print(f"[DB ERROR] Failed to save analysis: {e}")
+    finally:
+        conn.close()
+
+def analyze_forum_posts(json_filepath: str):
+    # Lazy imports so module import doesn’t fail if deps are missing
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+        from google import genai
+        from google.genai import types
+        from google.genai.types import HttpOptions
+    except Exception as e:
+        print(f"[ERROR] AI Analysis dependencies missing: {e}")
+        print("Hint: ensure the google-genai SDK is installed and available.")
+        return None
+
+    if not os.path.exists(json_filepath):
+        print(f"[ERROR] Cannot analyze. File not found: {json_filepath}")
+        print("Hint: Try running with --ingest first to download today's posts.")
+        return None
+
+    with open(json_filepath, "r", encoding="utf-8") as f:
+        posts = json.load(f)
+    if not posts:
+        print("[INFO] No posts to analyze.")
+        return None
+
+    posts_text = "\n\n".join([f"Date: {p['date']}\nContent: {p['content']}" for p in posts])
+
+    prompt = f"""
+    You are an expert financial analyst. Analyze the following German forum posts.
+    You MUST respond with ONLY a valid JSON object. Do not include markdown formatting.
+    Use this exact JSON structure:
+    {{
+        "overall_sentiment": "Cautiously Neutral / Bullish / Bearish",
+        "macro_view": "Summary of macro economic themes discussed...",
+        "micro_view": "Summary of micro/stock-picker themes discussed...",
+        "stocks": [
+            {{
+                "company": "Company Name",
+                "sentiment": "Positive / Negative / Neutral",
+                "key_drivers": "Why are they talking about it?"
+            }}
+        ]
+    }}
+    Here are the posts:
+    {posts_text}
+    """
+
+    base_url = os.getenv("NEXUS_BASE_URL")
+    api_key = os.getenv("NEXUS_API_KEY")
+    model_id = os.getenv("TEXT_MODEL", "gemini-3-pro-preview")
+
+    if not api_key:
+        print("[ERROR] NEXUS_API_KEY not set in environment.")
+        return None
+
+    print(f"\n[AI ANALYSIS] Sending {len(posts)} posts to {model_id} for JSON analysis...")
+
+    try:
+        client = genai.Client(
+            http_options=HttpOptions(base_url=base_url) if base_url else None,
+            api_key=api_key,
+        )
+        response = client.models.generate_content(
+            model=model_id,
+            contents=[prompt],
+            config=types.GenerateContentConfig(temperature=0.1)
+        )
+
+        raw_text = response.text
+        m = re.search(r'\{.*\}', raw_text, re.DOTALL)
+        if not m:
+            print(f"[ERROR] Could not find JSON in the AI response. Raw output:\n{raw_text}")
+            return None
+
+        analysis_data = json.loads(m.group(0))
+        setup_analysis_tables()
+        save_analysis_to_db(analysis_data)
+
+        print("\n[SUCCESS] AI Analysis complete and stored in database.")
+        return analysis_data
+
+    except json.JSONDecodeError as e:
+        print(f"[ERROR] AI did not return valid JSON. Error: {e}")
+        return None
+    except Exception as e:
+        print(f"[ERROR] AI Analysis failed: {e}")
+        return None
+
+
+================================================
+FILE: src/enrichment/__init__.py
+================================================
+from src.enrichment.perplexity_finance import (
+    enrich_ticker,
+    enrich_portfolio_tickers,
+    get_cached_enrichment,
+)
+from src.enrichment.google_search import google_search_stock_query
+from src.enrichment.models import (
+    AnalystRatings,
+    EarningsData,
+    PredictionData,
+    HistoricalData,
+    EnrichmentResult,
+)
+
+__all__ = [
+    "enrich_ticker",
+    "enrich_portfolio_tickers",
+    "get_cached_enrichment",
+    "google_search_stock_query",
+    "AnalystRatings",
+    "EarningsData",
+    "PredictionData",
+    "HistoricalData",
+    "EnrichmentResult",
+]
+
+
+================================================
+FILE: src/enrichment/google_search.py
+================================================
+"""
+Google Enterprise Web Search grounding for stock-related queries.
+
+Used when a user asks a question about a stock that requires real-time
+information beyond what's in the database or Perplexity Finance cache.
+"""
+
+import os
+import re
+from typing import Optional
+
+from src.utils.logger import setup_logger
+
+logger = setup_logger("GoogleSearch")
+
+
+def _init_search_client():
+    """Initialize the Gemini client for Google Search grounding."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+        from google import genai
+        from google.genai import types
+        from google.genai.types import HttpOptions
+    except ImportError as e:
+        logger.error(f"Missing AI dependencies: {e}")
+        return None, None, None
+
+    base_url = os.getenv("NEXUS_BASE_URL")
+    api_key = os.getenv("NEXUS_API_KEY")
+    model_id = os.getenv("TEXT_MODEL", "gemini-3-pro-preview")
+
+    if not api_key:
+        logger.error("NEXUS_API_KEY not set.")
+        return None, None, None
+
+    client = genai.Client(
+        http_options=HttpOptions(base_url=base_url) if base_url else None,
+        api_key=api_key,
+        vertexai = True,  # Use Vertex AI Gemini models
+    )
+
+    return client, model_id, types
+
+
+def google_search_stock_query(
+    question: str,
+    ticker: Optional[str] = None,
+    context: str = "",
+) -> dict:
+    """
+    Answer a stock-related question using Google Enterprise Web Search grounding.
+
+    Args:
+        question: The user's natural language question
+        ticker: Optional ticker symbol for context
+        context: Optional additional context (e.g. cached enrichment data)
+
+    Returns:
+        Dict with keys: answer, sources, grounding_metadata
+    """
+    client, model_id, types_mod = _init_search_client()
+    if not client:
+        return {
+            "answer": "Google Search client not available. Check API configuration.",
+            "sources": [],
+            "grounding_metadata": None,
+        }
+
+    # Build a contextual prompt
+    ticker_context = f" (ticker: {ticker})" if ticker else ""
+    enrichment_context = f"\n\nCached financial data for context:\n{context}" if context else ""
+
+    prompt = f"""You are a knowledgeable financial analyst assistant.
+Answer the following question about a stock{ticker_context} using the most current information available.
+Provide specific numbers, dates, and sources when possible.
+{enrichment_context}
+
+Question: {question}
+"""
+
+    logger.info(f"[SEARCH] Querying: {question[:80]}...")
+
+    try:
+        config = types_mod.GenerateContentConfig(
+            tools=[
+                types_mod.Tool(enterprise_web_search=types_mod.EnterpriseWebSearch())
+            ],
+        )
+
+        response = client.models.generate_content(
+            model=model_id,
+            contents=prompt,
+            config=config,
+        )
+
+        # Extract answer text
+        answer_parts = []
+        for part in response.candidates[0].content.parts:
+            if hasattr(part, "text") and part.text:
+                answer_parts.append(part.text)
+        answer = "\n".join(answer_parts)
+
+        # Extract grounding metadata
+        grounding = response.candidates[0].grounding_metadata
+        sources = []
+        if grounding:
+            # Extract source URLs if available
+            if hasattr(grounding, "grounding_chunks"):
+                for chunk in grounding.grounding_chunks:
+                    if hasattr(chunk, "web") and chunk.web:
+                        sources.append({
+                            "title": getattr(chunk.web, "title", ""),
+                            "uri": getattr(chunk.web, "uri", ""),
+                        })
+            elif hasattr(grounding, "search_entry_point"):
+                sources.append({"title": "Google Search", "uri": ""})
+
+        logger.info(f"[SEARCH] Got answer ({len(answer)} chars), {len(sources)} sources")
+
+        return {
+            "answer": answer,
+            "sources": sources,
+            "grounding_metadata": str(grounding) if grounding else None,
+        }
+
+    except Exception as e:
+        logger.error(f"[SEARCH] Failed: {e}")
+        return {
+            "answer": f"Search failed: {e}",
+            "sources": [],
+            "grounding_metadata": None,
+        }
+
+
+def is_stock_query(question: str) -> tuple[bool, Optional[str]]:
+    """
+    Detect if a question is about a specific stock and extract the ticker if possible.
+
+    Returns:
+        (is_stock_related, detected_ticker_or_name)
+    """
+    question_lower = question.lower()
+
+    # Common stock query patterns
+    stock_keywords = [
+        "stock", "share", "price", "ticker", "buy", "sell",
+        "dividend", "earnings", "analyst", "target", "forecast",
+        "prediction", "revenue", "eps", "pe ratio", "market cap",
+        "52 week", "52-week", "ipo", "split",
+    ]
+
+    has_stock_keyword = any(kw in question_lower for kw in stock_keywords)
+
+    # Try to detect ticker symbols (1-5 uppercase letters)
+    ticker_match = re.search(r'\b([A-Z]{1,5}(?:\.[A-Z]{2})?)\b', question)
+    detected_ticker = ticker_match.group(1) if ticker_match else None
+
+    # Also check for common company names from the portfolio
+    from config.ticker_map import TICKER_MAP
+    for name, ticker in TICKER_MAP.items():
+        if name.lower() in question_lower:
+            return True, ticker
+
+    return has_stock_keyword or (detected_ticker is not None), detected_ticker
+
+
+================================================
+FILE: src/enrichment/models.py
+================================================
+"""
+Data models for financial enrichment results.
+These define the expected JSON structures returned by the Gemini extraction.
+"""
+
+from dataclasses import dataclass, field, asdict
+from typing import Optional
+import json
+
+
+@dataclass
+class AnalystRatings:
+    """Analyst ratings synthesis from Perplexity Finance /analysis."""
+    consensus: str = ""                    # e.g. "Buy", "Hold", "Sell"
+    buy_count: int = 0
+    hold_count: int = 0
+    sell_count: int = 0
+    average_price_target: float = 0.0
+    high_price_target: float = 0.0
+    low_price_target: float = 0.0
+    current_price: float = 0.0
+    upside_pct: float = 0.0
+    summary: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class EarningsData:
+    """Earnings information from Perplexity Finance /earnings."""
+    last_earnings_date: str = ""
+    last_eps_actual: float = 0.0
+    last_eps_estimate: float = 0.0
+    last_eps_surprise_pct: float = 0.0
+    next_earnings_date: str = ""
+    next_eps_estimate: float = 0.0
+    last_revenue_actual: str = ""
+    last_revenue_estimate: str = ""
+    earnings_history: list = field(default_factory=list)  # list of dicts
+    summary: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class PredictionData:
+    """Prediction/forecast data from Perplexity Finance /predictions."""
+    short_term_outlook: str = ""           # e.g. "Bullish", "Bearish", "Neutral"
+    one_month_prediction: str = ""
+    three_month_prediction: str = ""
+    one_year_prediction: str = ""
+    ai_confidence: str = ""
+    key_factors: list = field(default_factory=list)
+    summary: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class HistoricalData:
+    """Weekly historical data from Perplexity Finance /historical-data."""
+    period: str = "1week"
+    data_points: list = field(default_factory=list)  # list of {date, open, high, low, close, volume}
+    fifty_two_week_high: float = 0.0
+    fifty_two_week_low: float = 0.0
+    ytd_return_pct: float = 0.0
+    summary: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class EnrichmentResult:
+    """Combined enrichment result for a single ticker."""
+    ticker: str = ""
+    asset_name: str = ""
+    enrichment_timestamp: str = ""
+    analyst_ratings: Optional[AnalystRatings] = None
+    earnings: Optional[EarningsData] = None
+    predictions: Optional[PredictionData] = None
+    historical: Optional[HistoricalData] = None
+    errors: list = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        d = {
+            "ticker": self.ticker,
+            "asset_name": self.asset_name,
+            "enrichment_timestamp": self.enrichment_timestamp,
+            "errors": self.errors,
+        }
+        if self.analyst_ratings:
+            d["analyst_ratings"] = self.analyst_ratings.to_dict()
+        if self.earnings:
+            d["earnings"] = self.earnings.to_dict()
+        if self.predictions:
+            d["predictions"] = self.predictions.to_dict()
+        if self.historical:
+            d["historical"] = self.historical.to_dict()
+        return d
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), indent=2, ensure_ascii=False)
+
+
+================================================
+FILE: src/enrichment/perplexity_finance.py
+================================================
+"""
+Perplexity Finance data enrichment via Gemini URL parsing.
+
+Uses the same pattern as data_congress.py — sends Perplexity Finance URLs
+to Gemini with enterprise_web_search tool to extract structured financial data.
+
+Supported endpoints:
+  - /analysis       → Analyst ratings, consensus, price targets
+  - /historical-data → Weekly historical price data
+  - /earnings       → Earnings reports and estimates
+  - /predictions    → AI predictions and forecasts
+"""
+
+import os
+import re
+import json
+import time
+import sqlite3
+from datetime import datetime, timedelta
+from typing import Optional
+
+from config.settings import DATA_OUTPUT_DIR
+from config.enrichment_settings import (
+    PERPLEXITY_FINANCE_URLS,
+    DEFAULT_ENRICHMENT_SECTIONS,
+    ENRICHMENT_CACHE_TTL_HOURS,
+    ENRICHMENT_POLITE_SLEEP,
+)
+from src.enrichment.models import (
+    AnalystRatings,
+    EarningsData,
+    PredictionData,
+    HistoricalData,
+    EnrichmentResult,
+)
+from src.utils.logger import setup_logger
+
+logger = setup_logger("PerplexityFinance")
+
+DB_PATH = str(DATA_OUTPUT_DIR / "enrichment.db")
+
+
+# ── Database Setup ───────────────────────────────────────────────────────
+
+def _setup_enrichment_db():
+    """Create enrichment cache tables if they don't exist."""
+    os.makedirs(DATA_OUTPUT_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS enrichment_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticker TEXT NOT NULL,
+            section TEXT NOT NULL,
+            fetched_at TEXT NOT NULL,
+            raw_response TEXT,
+            parsed_json TEXT,
+            model_used TEXT,
+            UNIQUE(ticker, section)
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS enrichment_summary (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticker TEXT NOT NULL UNIQUE,
+            asset_name TEXT,
+            last_enriched TEXT NOT NULL,
+            full_result_json TEXT,
+            errors TEXT
+        )
+    """)
+    cur.execute("""
+        CREATE INDEX IF NOT EXISTS idx_enrichment_ticker
+        ON enrichment_cache(ticker)
+    """)
+    cur.execute("""
+        CREATE INDEX IF NOT EXISTS idx_enrichment_fetched
+        ON enrichment_cache(fetched_at)
+    """)
+    conn.commit()
+    conn.close()
+    logger.debug(f"Enrichment DB ready at: {DB_PATH}")
+
+
+def _is_cache_fresh(ticker: str, section: str) -> Optional[dict]:
+    """
+    Check if we have a recent cached result for this ticker+section.
+    Returns parsed JSON dict if cache is fresh, None otherwise.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT fetched_at, parsed_json FROM enrichment_cache WHERE ticker = ? AND section = ?",
+        (ticker, section)
+    )
+    row = cur.fetchone()
+    conn.close()
+
+    if not row:
+        return None
+
+    fetched_at = datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S")
+    if datetime.now() - fetched_at < timedelta(hours=ENRICHMENT_CACHE_TTL_HOURS):
+        try:
+            return json.loads(row[1]) if row[1] else None
+        except json.JSONDecodeError:
+            return None
+
+    return None
+
+
+def _save_to_cache(ticker: str, section: str, raw_response: str, parsed_json: dict, model: str):
+    """Save enrichment result to cache DB."""
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute("""
+        INSERT OR REPLACE INTO enrichment_cache (ticker, section, fetched_at, raw_response, parsed_json, model_used)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (ticker, section, now, raw_response, json.dumps(parsed_json, ensure_ascii=False), model))
+    conn.commit()
+    conn.close()
+
+
+def _save_enrichment_summary(result: EnrichmentResult):
+    """Save the full enrichment result summary."""
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute("""
+        INSERT OR REPLACE INTO enrichment_summary (ticker, asset_name, last_enriched, full_result_json, errors)
+        VALUES (?, ?, ?, ?, ?)
+    """, (
+        result.ticker,
+        result.asset_name,
+        now,
+        result.to_json(),
+        json.dumps(result.errors, ensure_ascii=False),
+    ))
+    conn.commit()
+    conn.close()
+
+
+# ── Gemini Client Initialization ─────────────────────────────────────────
+
+# src/enrichment/perplexity_finance.py
+
+# ... existing imports ...
+
+def _init_gemini_client():
+    """Initialize the Gemini client with enterprise web search tool."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+        from google import genai
+        from google.genai import types
+        from google.genai.types import HttpOptions
+    except ImportError as e:
+        logger.error(f"Missing AI dependencies: {e}")
+        return None, None, None, None
+
+    base_url = os.getenv("NEXUS_BASE_URL")
+    api_key = os.getenv("NEXUS_API_KEY")
+    model_id = os.getenv("TEXT_MODEL", "gemini-3-pro-preview")
+
+    if not api_key:
+        logger.error("NEXUS_API_KEY not set in environment.")
+        return None, None, None, None
+
+    # --- FIX STARTS HERE ---
+    client = genai.Client(
+        http_options=HttpOptions(base_url=base_url) if base_url else None,
+        api_key=api_key,
+        vertexai=True  # <--- ADD THIS LINE to enable EnterpriseWebSearch
+    )
+    # --- FIX ENDS HERE ---
+
+    return client, model_id, types, genai
+
+# ... rest of the file remains unchanged ...
+
+
+# ── Extraction Prompts ───────────────────────────────────────────────────
+
+def _build_analysis_prompt(url: str, ticker: str) -> str:
+    return f"""
+You are an expert financial data extractor.
+Visit and read the following URL: {url}
+
+Extract the analyst ratings and price target information for ticker {ticker}.
+Respond ONLY with a valid JSON object (no markdown, no explanation):
+{{
+    "consensus": "Buy/Hold/Sell/Strong Buy/Strong Sell",
+    "buy_count": <number of buy ratings>,
+    "hold_count": <number of hold ratings>,
+    "sell_count": <number of sell ratings>,
+    "average_price_target": <average target price as float>,
+    "high_price_target": <highest target price as float>,
+    "low_price_target": <lowest target price as float>,
+    "current_price": <current stock price as float>,
+    "upside_pct": <upside percentage from current to average target>,
+    "summary": "Brief 2-3 sentence summary of analyst sentiment"
+}}
+If data is not available for a field, use 0 or empty string.
+"""
+
+
+def _build_earnings_prompt(url: str, ticker: str) -> str:
+    return f"""
+You are an expert financial data extractor.
+Visit and read the following URL: {url}
+
+Extract the earnings information for ticker {ticker}.
+Respond ONLY with a valid JSON object (no markdown, no explanation):
+{{
+    "last_earnings_date": "YYYY-MM-DD or empty",
+    "last_eps_actual": <actual EPS as float>,
+    "last_eps_estimate": <estimated EPS as float>,
+    "last_eps_surprise_pct": <surprise percentage as float>,
+    "next_earnings_date": "YYYY-MM-DD or empty",
+    "next_eps_estimate": <next quarter EPS estimate as float>,
+    "last_revenue_actual": "revenue string e.g. $10.5B",
+    "last_revenue_estimate": "estimated revenue string",
+    "earnings_history": [
+        {{
+            "date": "YYYY-MM-DD",
+            "eps_actual": <float>,
+            "eps_estimate": <float>,
+            "surprise_pct": <float>
+        }}
+    ],
+    "summary": "Brief 2-3 sentence summary of earnings performance"
+}}
+If data is not available for a field, use 0 or empty string.
+"""
+
+
+def _build_predictions_prompt(url: str, ticker: str) -> str:
+    return f"""
+You are an expert financial data extractor.
+Visit and read the following URL: {url}
+
+Extract the prediction/forecast information for ticker {ticker}.
+Respond ONLY with a valid JSON object (no markdown, no explanation):
+{{
+    "short_term_outlook": "Bullish/Bearish/Neutral",
+    "one_month_prediction": "Brief prediction for 1 month",
+    "three_month_prediction": "Brief prediction for 3 months",
+    "one_year_prediction": "Brief prediction for 1 year",
+    "ai_confidence": "High/Medium/Low",
+    "key_factors": ["factor1", "factor2", "factor3"],
+    "summary": "Brief 2-3 sentence summary of predictions"
+}}
+If data is not available for a field, use empty string or empty list.
+"""
+
+
+def _build_historical_prompt(url: str, ticker: str) -> str:
+    return f"""
+You are an expert financial data extractor.
+Visit and read the following URL: {url}
+
+Extract the weekly historical price data for ticker {ticker}.
+Respond ONLY with a valid JSON object (no markdown, no explanation):
+{{
+    "period": "1week",
+    "data_points": [
+        {{
+            "date": "YYYY-MM-DD",
+            "open": <float>,
+            "high": <float>,
+            "low": <float>,
+            "close": <float>,
+            "volume": <integer>
+        }}
+    ],
+    "fifty_two_week_high": <float>,
+    "fifty_two_week_low": <float>,
+    "ytd_return_pct": <float>,
+    "summary": "Brief summary of recent price action"
+}}
+Include the most recent 10-12 weekly data points. If data is not available, use 0.
+"""
+
+
+SECTION_PROMPT_BUILDERS = {
+    "analysis": _build_analysis_prompt,
+    "earnings": _build_earnings_prompt,
+    "predictions": _build_predictions_prompt,
+    "historical_data": _build_historical_prompt,
+}
+
+SECTION_MODEL_MAP = {
+    "analysis": AnalystRatings,
+    "earnings": EarningsData,
+    "predictions": PredictionData,
+    "historical_data": HistoricalData,
+}
+
+
+# ── Core Fetch Logic ─────────────────────────────────────────────────────
+
+def _fetch_section(
+    client, model_id, types,
+    ticker: str, section: str, use_cache: bool = True
+) -> tuple[Optional[dict], Optional[str]]:
+    """
+    Fetch a single section of Perplexity Finance data for a ticker.
+
+    Returns:
+        (parsed_dict, error_string) — one of them will be None
+    """
+    # Check cache first
+    if use_cache:
+        cached = _is_cache_fresh(ticker, section)
+        if cached:
+            logger.info(f"[CACHE HIT] {ticker}/{section}")
+            return cached, None
+
+    # Build URL and prompt
+    url_template = PERPLEXITY_FINANCE_URLS.get(section)
+    if not url_template:
+        return None, f"Unknown section: {section}"
+
+    url = url_template.format(ticker=ticker)
+    prompt_builder = SECTION_PROMPT_BUILDERS.get(section)
+    if not prompt_builder:
+        return None, f"No prompt builder for section: {section}"
+
+    prompt = prompt_builder(url, ticker)
+
+    logger.info(f"[FETCH] {ticker}/{section} from {url}")
+
+    try:
+        config = types.GenerateContentConfig(
+            temperature=0.1,
+            tools=[types.Tool(enterprise_web_search=types.EnterpriseWebSearch())]
+        )
+        resp = client.models.generate_content(
+            model=model_id,
+            contents=[prompt],
+            config=config,
+        )
+        raw = resp.text or ""
+        logger.debug(f"[RESPONSE] {ticker}/{section} length={len(raw)}")
+
+        # Extract JSON from response
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not m:
+            return None, f"No JSON found in response for {ticker}/{section}"
+
+        parsed = json.loads(m.group(0))
+
+        # Cache the result
+        _save_to_cache(ticker, section, raw, parsed, model_id)
+
+        return parsed, None
+
+    except json.JSONDecodeError as e:
+        err = f"Invalid JSON for {ticker}/{section}: {e}"
+        logger.error(err)
+        return None, err
+    except Exception as e:
+        err = f"Fetch failed for {ticker}/{section}: {e}"
+        logger.error(err)
+        return None, err
+
+
+def _dict_to_dataclass(section: str, data: dict):
+    """Convert a parsed dict to the appropriate dataclass."""
+    cls = SECTION_MODEL_MAP.get(section)
+    if not cls:
+        return None
+    # Only pass keys that the dataclass expects
+    valid_keys = {f.name for f in cls.__dataclass_fields__.values()}
+    filtered = {k: v for k, v in data.items() if k in valid_keys}
+    return cls(**filtered)
+
+
+# ── Public API ───────────────────────────────────────────────────────────
+
+def enrich_ticker(
+    ticker: str,
+    asset_name: str = "",
+    sections: Optional[list[str]] = None,
+    use_cache: bool = True,
+) -> EnrichmentResult:
+    """
+    Enrich a single ticker with data from Perplexity Finance.
+
+    Args:
+        ticker: Yahoo Finance ticker symbol (e.g. "NVDA", "ALV.DE")
+        asset_name: Human-readable name for display
+        sections: List of sections to fetch. Defaults to DEFAULT_ENRICHMENT_SECTIONS.
+        use_cache: Whether to use cached results if fresh enough.
+
+    Returns:
+        EnrichmentResult with all fetched data
+    """
+    _setup_enrichment_db()
+
+    sections = sections or DEFAULT_ENRICHMENT_SECTIONS
+
+    client, model_id, types_mod, _ = _init_gemini_client()
+    if not client:
+        return EnrichmentResult(
+            ticker=ticker,
+            asset_name=asset_name,
+            enrichment_timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            errors=["Failed to initialize Gemini client"],
+        )
+
+    result = EnrichmentResult(
+        ticker=ticker,
+        asset_name=asset_name,
+        enrichment_timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+    for section in sections:
+        parsed, error = _fetch_section(client, model_id, types_mod, ticker, section, use_cache)
+
+        if error:
+            result.errors.append(error)
+            logger.warning(f"[SKIP] {ticker}/{section}: {error}")
+            continue
+
+        if parsed:
+            obj = _dict_to_dataclass(section, parsed)
+            if section == "analysis":
+                result.analyst_ratings = obj
+            elif section == "earnings":
+                result.earnings = obj
+            elif section == "predictions":
+                result.predictions = obj
+            elif section == "historical_data":
+                result.historical = obj
+
+        # Polite sleep between requests
+        time.sleep(ENRICHMENT_POLITE_SLEEP)
+
+    # Save full result summary
+    _save_enrichment_summary(result)
+
+    logger.info(f"[DONE] Enrichment complete for {ticker}. Errors: {len(result.errors)}")
+    return result
+
+
+def enrich_portfolio_tickers(
+    tickers: dict[str, str],
+    sections: Optional[list[str]] = None,
+    use_cache: bool = True,
+) -> dict[str, EnrichmentResult]:
+    """
+    Enrich multiple tickers from the portfolio.
+
+    Args:
+        tickers: Dict of {asset_name: ticker_symbol}
+        sections: Sections to fetch per ticker
+        use_cache: Whether to use cache
+
+    Returns:
+        Dict of {ticker: EnrichmentResult}
+    """
+    results = {}
+    total = len(tickers)
+
+    for i, (name, ticker) in enumerate(tickers.items(), 1):
+        if not ticker or ticker == "":
+            logger.warning(f"[SKIP] No ticker for {name}")
+            continue
+
+        print(f"  [{i}/{total}] Enriching {name} ({ticker})...")
+        result = enrich_ticker(ticker, asset_name=name, sections=sections, use_cache=use_cache)
+        results[ticker] = result
+
+    return results
+
+
+def get_cached_enrichment(ticker: str) -> Optional[EnrichmentResult]:
+    """
+    Retrieve the most recent cached enrichment for a ticker.
+
+    Returns None if no cached data exists.
+    """
+    _setup_enrichment_db()
+
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT full_result_json FROM enrichment_summary WHERE ticker = ?",
+        (ticker,)
+    )
+    row = cur.fetchone()
+    conn.close()
+
+    if not row or not row[0]:
+        return None
+
+    try:
+        data = json.loads(row[0])
+        result = EnrichmentResult(
+            ticker=data.get("ticker", ticker),
+            asset_name=data.get("asset_name", ""),
+            enrichment_timestamp=data.get("enrichment_timestamp", ""),
+            errors=data.get("errors", []),
+        )
+        if "analyst_ratings" in data and data["analyst_ratings"]:
+            result.analyst_ratings = AnalystRatings(**data["analyst_ratings"])
+        if "earnings" in data and data["earnings"]:
+            result.earnings = EarningsData(**data["earnings"])
+        if "predictions" in data and data["predictions"]:
+            result.predictions = PredictionData(**data["predictions"])
+        if "historical" in data and data["historical"]:
+            result.historical = HistoricalData(**data["historical"])
+        return result
+    except Exception as e:
+        logger.error(f"Failed to deserialize cached enrichment for {ticker}: {e}")
+        return None
+
+
+================================================
+FILE: src/ingestion/__init__.py
+================================================
+from src.ingestion.wallstreet_scraper import WallstreetScraper, IngestionResult
+from src.ingestion.data_parser import parse_german_date
+
+__all__ = ["WallstreetScraper", "IngestionResult", "parse_german_date"]
+
+
+================================================
+FILE: src/ingestion/data_parser.py
+================================================
+"""
+Date parser for German-styled forum post headers.
+
+Handles formats:
+  - 'DD.MM.YY HH:MM' / 'DD.MM.YYYY HH:MM(:SS)'
+  - 'Heute HH:MM(:SS)'
+  - 'Gestern HH:MM(:SS)'
+"""
+
+import re
+from datetime import datetime, timedelta
+from typing import Optional
+
+from src.utils.logger import setup_logger
+
+logger = setup_logger("DateParser")
+
+
+def parse_german_date(date_str: str) -> Optional[datetime]:
+    """
+    Parse a German-styled date string into a datetime object.
+
+    Returns None if the string cannot be parsed.
+    """
+    if not date_str:
+        return None
+
+    date_str = date_str.strip()
+    now = datetime.now()
+
+    try:
+        # Standard format: DD.MM.YY(YY) HH:MM(:SS)
+        m = re.search(r"(\d{2}\.\d{2}\.(\d{2}|\d{4}))\s+(\d{2}:\d{2}(:\d{2})?)", date_str)
+        if m:
+            date_part = m.group(1)
+            time_part = m.group(3)
+            year_len = len(date_part.split(".")[2])
+            has_seconds = len(time_part) == 8
+
+            if year_len == 2:
+                fmt = "%d.%m.%y %H:%M:%S" if has_seconds else "%d.%m.%y %H:%M"
+            else:
+                fmt = "%d.%m.%Y %H:%M:%S" if has_seconds else "%d.%m.%Y %H:%M"
+            return datetime.strptime(f"{date_part} {time_part}", fmt)
+
+        # "Heute" (Today)
+        if "Heute" in date_str:
+            tm = re.search(r"\d{2}:\d{2}(:\d{2})?", date_str)
+            if tm:
+                time_part = tm.group()
+                fmt = "%d.%m.%Y %H:%M:%S" if len(time_part) == 8 else "%d.%m.%Y %H:%M"
+                return datetime.strptime(f"{now:%d.%m.%Y} {time_part}", fmt)
+
+        # "Gestern" (Yesterday)
+        if "Gestern" in date_str:
+            yesterday = now - timedelta(days=1)
+            tm = re.search(r"\d{2}:\d{2}(:\d{2})?", date_str)
+            if tm:
+                time_part = tm.group()
+                fmt = "%d.%m.%Y %H:%M:%S" if len(time_part) == 8 else "%d.%m.%Y %H:%M"
+                return datetime.strptime(f"{yesterday:%d.%m.%Y} {time_part}", fmt)
+
+        return None
+
+    except Exception as e:
+        logger.debug(f"Could not parse date '{date_str}': {e}")
+        return None
+
+
+================================================
+FILE: src/ingestion/wallstreet_scraper.py
+================================================
+"""
+Wallstreet-Online forum scraper.
+
+Scrapes posts from a specific discussion thread, filtering by date range,
+and saves results as JSON.
+"""
+
+import os
+import time
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+from datetime import datetime, timedelta
+
+import requests
+from bs4 import BeautifulSoup
+
+from config.settings import BASE_URL, HEADERS, MAX_PAGES, DATA_INPUT_DIR, DEFAULT_POLITE_SLEEP
+from src.ingestion.data_parser import parse_german_date
+from src.utils.logger import setup_logger
+
+logger = setup_logger("Scraper")
+
+
+@dataclass
+class IngestionResult:
+    """Result of a scraping run."""
+    success: bool
+    started_at: str
+    finished_at: str
+    days: Optional[int] = None
+    pages_scanned: int = 0
+    pages_saved: int = 0
+    posts_saved: int = 0
+    output_file: Optional[str] = None
+    error: Optional[str] = None
+
+
+class WallstreetScraper:
+    """Scrapes forum posts from wallstreet-online.de discussion threads."""
+
+    def __init__(self):
+        self.session = requests.Session()
+        self.session.headers.update(HEADERS)
+
+    def get_total_pages(self) -> int:
+        """Detect total number of pages in the thread."""
+        try:
+            r = self.session.get(BASE_URL.format(1), timeout=15)
+            r.raise_for_status()
+            m = re.search(r"Seite\s+\d+\s+von\s+(\d+)", r.text)
+            if m:
+                total = int(m.group(1))
+                logger.info(f"Total pages detected: {total}")
+                return total
+        except Exception as e:
+            logger.error(f"Could not determine total pages: {e}")
+
+        logger.warning(f"Falling back to MAX_PAGES={MAX_PAGES}")
+        return MAX_PAGES
+
+    def _fetch_page_soup(self, page_num: int) -> BeautifulSoup:
+        """Fetch and parse a single page."""
+        r = self.session.get(BASE_URL.format(page_num), timeout=15)
+        logger.debug(f"GET page {page_num} -> status={r.status_code}, bytes={len(r.content)}")
+        r.raise_for_status()
+        return BeautifulSoup(r.text, "html.parser")
+
+    def _extract_posts_from_page(
+        self, soup: BeautifulSoup, page_num: int, cutoff: datetime
+    ) -> tuple[list[dict], bool]:
+        """
+        Extract posts from a parsed page.
+
+        Returns:
+            (posts_list, reached_cutoff) — posts newer than cutoff, and whether
+            any post older than cutoff was found.
+        """
+        blocks = soup.find_all("div", class_="posting")
+        posts = []
+        reached_cutoff = False
+
+        for post in blocks:
+            head = post.find("div", class_="postingHead")
+            body = post.find("div", class_="postingText")
+            if not head or not body:
+                continue
+
+            header_text = head.get_text(" ", strip=True)
+            dt = parse_german_date(header_text)
+            if not dt:
+                continue
+
+            if dt < cutoff:
+                reached_cutoff = True
+                continue
+
+            posts.append({
+                "page": page_num,
+                "date": dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "content": body.get_text(separator=" ", strip=True),
+            })
+
+        return posts, reached_cutoff
+
+    def scrape_last_days(
+        self,
+        days: int = 7,
+        output_name: Optional[str] = None,
+        polite_sleep: float = DEFAULT_POLITE_SLEEP,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> IngestionResult:
+        """
+        Scrape posts from the last N days.
+
+        Args:
+            days: Number of days to look back
+            output_name: Output JSON filename (auto-generated if None)
+            polite_sleep: Seconds to wait between page requests
+            progress_cb: Optional callback(pages_done, total_pages)
+
+        Returns:
+            IngestionResult with scraping outcome details
+        """
+        started = datetime.now()
+
+        try:
+            cutoff = datetime.now() - timedelta(days=days)
+            total_pages = self.get_total_pages()
+
+            if output_name is None:
+                output_name = f"{datetime.now():%Y%m%d}_wallstreet.json"
+
+            logger.info(f"Scraping last {days} days (cutoff: {cutoff:%Y-%m-%d %H:%M:%S})")
+
+            all_posts = []
+            pages_scanned = 0
+
+            for p in range(1, total_pages + 1):
+                pages_scanned += 1
+                soup = self._fetch_page_soup(p)
+                page_posts, reached_cutoff = self._extract_posts_from_page(soup, p, cutoff)
+
+                all_posts.extend(page_posts)
+
+                if progress_cb:
+                    progress_cb(p, total_pages)
+                else:
+                    logger.info(f"Scraped page {p}. Found {len(page_posts)} recent posts.")
+
+                if reached_cutoff:
+                    logger.info(f"Reached cutoff on page {p}. Stopping.")
+                    break
+
+                time.sleep(polite_sleep)
+
+            self._save_posts(all_posts, output_name)
+
+            return IngestionResult(
+                success=True,
+                started_at=started.strftime("%Y-%m-%d %H:%M:%S"),
+                finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                days=days,
+                pages_scanned=pages_scanned,
+                pages_saved=pages_scanned,
+                posts_saved=len(all_posts),
+                output_file=str(DATA_INPUT_DIR / output_name),
+            )
+
+        except Exception as e:
+            logger.error(f"Ingestion failed: {e}")
+            return IngestionResult(
+                success=False,
+                started_at=started.strftime("%Y-%m-%d %H:%M:%S"),
+                finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                days=days,
+                error=str(e),
+            )
+
+    def _save_posts(self, posts: list[dict], output_name: str) -> None:
+        """Save posts to JSON file."""
+        output_file = DATA_INPUT_DIR / output_name
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(posts, f, indent=2, ensure_ascii=False)
+        logger.info(f"Saved {len(posts)} posts to {output_file}")
+
+
+================================================
+FILE: src/portfolio/__init__.py
+================================================
+from src.portfolio.dataloader import load_portfolio
+from src.portfolio.market_data import fetch_asset_data, fetch_dividend_profile
+from src.portfolio.dividend_calculator import (
+    calculate_portfolio_metrics,
+    calculate_savings_goal_months,
+    estimate_next_quarter_dividends,
+)
+
+__all__ = [
+    "load_portfolio",
+    "fetch_asset_data",
+    "fetch_dividend_profile",
+    "calculate_portfolio_metrics",
+    "calculate_savings_goal_months",
+    "estimate_next_quarter_dividends",
+]
+
+
+================================================
+FILE: src/portfolio/dataloader.py
+================================================
+"""
+Portfolio CSV loader.
+Reads the user's savings-plan CSV and maps each asset to a Yahoo Finance ticker.
+"""
+
+import pandas as pd
+from config.ticker_map import TICKER_MAP
+from src.utils.logger import setup_logger
+
+logger = setup_logger("Dataloader")
+
+
+def load_portfolio(csv_path: str) -> pd.DataFrame:
+    """
+    Load portfolio CSV and append Yahoo Finance tickers.
+
+    Expected CSV columns: Asset, Amount (€), Frequency, Status
+    Adds column: Ticker (from TICKER_MAP; None if unmapped)
+
+    Raises FileNotFoundError if csv_path does not exist.
+    """
+    logger.info(f"Loading portfolio from: {csv_path}")
+    df = pd.read_csv(csv_path)
+
+    required_cols = {"Asset", "Amount (€)"}
+    missing = required_cols - set(df.columns)
+    if missing:
+        raise ValueError(f"Portfolio CSV missing required columns: {missing}")
+
+    df["Ticker"] = df["Asset"].map(TICKER_MAP)
+
+    unmapped = df[df["Ticker"].isna()]["Asset"].tolist()
+    if unmapped:
+        logger.warning(f"No ticker mapping for: {unmapped}. Add them to config/ticker_map.py")
+
+    df["Amount (€)"] = pd.to_numeric(df["Amount (€)"], errors="coerce").fillna(0.0)
+
+    logger.info(f"Loaded {len(df)} assets, {len(df) - len(unmapped)} mapped to tickers")
+    return df
+
+
+================================================
+FILE: src/portfolio/dividend_calculator.py
+================================================
+"""
+Dividend calculations: portfolio metrics, savings goals, and quarterly estimates.
+
+Key concepts:
+- Contributions-based approach: uses monthly savings amounts × dividend yield
+  to approximate expected dividends (since we don't know exact share counts).
+- Holdings-based approach: if Shares and TTM_Dividend_ps columns exist,
+  uses actual share counts for more accurate estimates.
+"""
+
+import pandas as pd
+from src.utils.logger import setup_logger
+
+logger = setup_logger("DividendCalc")
+
+
+def _ensure_numeric(df: pd.DataFrame, cols: list[str]) -> None:
+    """Coerce columns to numeric, filling NaN with 0.0 in-place."""
+    for col in cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+        else:
+            df[col] = 0.0
+
+
+def calculate_portfolio_metrics(df: pd.DataFrame) -> tuple[float, float]:
+    """
+    Calculate contribution-weighted average dividend yield and projected annual dividend.
+
+    Uses monthly contribution amounts and current TTM yield to approximate
+    expected dividends from this year's contributions.
+
+    Args:
+        df: Portfolio DataFrame with columns 'Amount (€)' and 'dividend_yield'
+
+    Returns:
+        (average_yield, total_annual_dividend) — yield as a decimal (e.g. 0.015)
+    """
+    if df is None or df.empty:
+        return 0.0, 0.0
+
+    _ensure_numeric(df, ["Amount (€)", "dividend_yield"])
+
+    df["Annual_Investment"] = df["Amount (€)"] * 12.0
+    df["Expected_Annual_Dividend"] = df["Annual_Investment"] * df["dividend_yield"]
+
+    total_annual_dividend = df["Expected_Annual_Dividend"].sum()
+    total_annual_investment = df["Annual_Investment"].sum()
+
+    avg_yield = total_annual_dividend / total_annual_investment if total_annual_investment > 0 else 0.0
+
+    logger.info(
+        f"Portfolio yield: {avg_yield*100:.2f}%, "
+        f"Projected annual dividend: €{total_annual_dividend:.2f}"
+    )
+
+    return avg_yield, float(total_annual_dividend)
+
+
+def calculate_savings_goal_months(
+    target_monthly_dividend: float,
+    avg_yield: float,
+    months_to_goal: int,
+    expected_annual_return: float = 0.0,
+) -> dict:
+    """
+    Compute required capital and monthly savings to reach a target monthly dividend.
+
+    The calculation:
+    1. required_capital = (target_monthly_dividend × 12) / avg_yield
+    2. If expected_annual_return > 0, uses future-value-of-annuity formula
+       to account for compounding during the saving period.
+    3. Otherwise, simple division: required_capital / months_to_goal.
+
+    Args:
+        target_monthly_dividend: Desired monthly dividend income in EUR
+        avg_yield: Portfolio average dividend yield as decimal (e.g. 0.015 for 1.5%)
+        months_to_goal: Number of months to accumulate the capital
+        expected_annual_return: Expected annual capital appreciation (0.05 = 5%)
+
+    Returns:
+        Dict with keys: target_monthly_dividend, required_total_capital,
+        required_monthly_savings, months_to_goal, assumed_monthly_return.
+        May include 'error' key if inputs are invalid.
+    """
+    monthly_return = (expected_annual_return or 0.0) / 12.0
+
+    result = {
+        "target_monthly_dividend": float(target_monthly_dividend),
+        "required_total_capital": None,
+        "required_monthly_savings": None,
+        "months_to_goal": int(months_to_goal),
+        "assumed_monthly_return": monthly_return,
+    }
+
+    if avg_yield is None or avg_yield <= 0:
+        result["error"] = "Portfolio yield is 0 or unavailable. Cannot calculate dividend goals."
+        logger.warning(result["error"])
+        return result
+
+    if months_to_goal is None or int(months_to_goal) <= 0:
+        result["error"] = "months_to_goal must be a positive integer."
+        logger.warning(result["error"])
+        return result
+
+    target_annual_dividend = target_monthly_dividend * 12.0
+    required_capital = target_annual_dividend / avg_yield
+    result["required_total_capital"] = float(required_capital)
+
+    n = int(months_to_goal)
+    if monthly_return > 0:
+        # Future Value of annuity: FV = PMT × [((1+r)^n - 1) / r]
+        # Solving for PMT: PMT = FV / [((1+r)^n - 1) / r]
+        annuity_factor = ((1 + monthly_return) ** n - 1) / monthly_return
+        required_monthly_savings = required_capital / annuity_factor
+    else:
+        required_monthly_savings = required_capital / n
+
+    result["required_monthly_savings"] = float(required_monthly_savings)
+
+    logger.info(
+        f"Goal €{target_monthly_dividend}/mo in {n} months: "
+        f"need €{required_capital:,.0f} capital, "
+        f"save €{required_monthly_savings:,.0f}/mo"
+    )
+
+    return result
+
+
+def estimate_next_quarter_dividends(df: pd.DataFrame) -> float:
+    """
+    Estimate next-quarter dividends for the portfolio.
+
+    Strategy:
+    1. If 'Shares' and 'TTM_Dividend_ps' columns exist → holdings-based:
+       next_quarter ≈ (TTM_Dividend_ps / 4) × Shares
+    2. Otherwise → contributions-based:
+       next_quarter ≈ Expected_Annual_Dividend × 0.25
+       (only for assets with a dividend frequency, not accumulating funds)
+
+    Returns:
+        Estimated next-quarter dividend in EUR
+    """
+    if df is None or df.empty:
+        return 0.0
+
+    # Strategy 1: Holdings-based
+    if "Shares" in df.columns and "TTM_Dividend_ps" in df.columns:
+        _ensure_numeric(df, ["Shares", "TTM_Dividend_ps"])
+        estimate = ((df["TTM_Dividend_ps"] / 4.0) * df["Shares"]).sum()
+        logger.info(f"Next-quarter estimate (holdings-based): €{estimate:.2f}")
+        return float(estimate)
+
+    # Strategy 2: Contributions-based fallback
+    if "Expected_Annual_Dividend" not in df.columns:
+        _ensure_numeric(df, ["Amount (€)", "dividend_yield"])
+        df["Annual_Investment"] = df["Amount (€)"] * 12.0
+        df["Expected_Annual_Dividend"] = df["Annual_Investment"] * df["dividend_yield"]
+
+    freq_col = df.get("Dividend_Frequency")
+    distributing_freqs = {"Monthly", "Quarterly", "Semi-Annual", "Annual"}
+
+    if freq_col is not None:
+        quarter_fraction = freq_col.fillna("None").apply(
+            lambda f: 0.25 if f in distributing_freqs else 0.0
+        )
+    else:
+        quarter_fraction = pd.Series(0.25, index=df.index)
+
+    estimate = (df["Expected_Annual_Dividend"] * quarter_fraction).sum()
+    logger.info(f"Next-quarter estimate (contributions-based): €{estimate:.2f}")
+    return float(estimate)
+
+
+================================================
+FILE: src/portfolio/market_data.py
+================================================
+"""
+Market data fetcher using Yahoo Finance.
+Provides current price, TTM dividend per share, TTM yield, and payment frequency.
+"""
+
+import pandas as pd
+import yfinance as yf
+from src.utils.logger import setup_logger
+
+logger = setup_logger("MarketData")
+
+_EMPTY_PROFILE = {
+    "price": 0.0,
+    "ttm_div_ps": 0.0,
+    "ttm_yield": 0.0,
+    "frequency": "None",
+}
+
+
+def fetch_asset_data(ticker: str) -> dict:
+    """
+    Fetch current price and basic dividend yield from yfinance .info.
+    Prefer fetch_dividend_profile() for TTM-based values and frequency.
+    """
+    if pd.isna(ticker):
+        return {"price": 0.0, "dividend_yield": 0.0}
+
+    try:
+        t = yf.Ticker(ticker)
+        info = t.info or {}
+        price = info.get("currentPrice", info.get("regularMarketPreviousClose", 0.0)) or 0.0
+        div_yield = info.get("dividendYield", info.get("trailingAnnualDividendYield", 0.0))
+        return {"price": float(price), "dividend_yield": float(div_yield or 0.0)}
+    except Exception as e:
+        logger.error(f"Error fetching data for {ticker}: {e}")
+        return {"price": 0.0, "dividend_yield": 0.0}
+
+
+def _infer_frequency(dividends: pd.Series, lookback_years: int = 2) -> str:
+    """
+    Infer dividend payment frequency from historical payments.
+
+    Counts months with a dividend > 0 over the lookback period:
+      ≥10 → Monthly, ≥3 → Quarterly, ≥2 → Semi-Annual, ≥1 → Annual, else None
+    """
+    if dividends.empty:
+        return "None"
+
+    today = (
+        pd.Timestamp.today(tz=dividends.index.tz)
+        if hasattr(dividends.index, "tz") and dividends.index.tz
+        else pd.Timestamp.today()
+    )
+    cutoff = today - pd.DateOffset(years=lookback_years)
+    recent = dividends[dividends.index >= cutoff]
+
+    if recent.empty:
+        return "None"
+
+    monthly_sums = recent.sort_index().resample("ME").sum()
+    pay_months = int((monthly_sums > 0).sum())
+
+    if pay_months >= 10:
+        return "Monthly"
+    if pay_months >= 3:
+        return "Quarterly"
+    if pay_months >= 2:
+        return "Semi-Annual"
+    if pay_months >= 1:
+        return "Annual"
+    return "None"
+
+
+def fetch_dividend_profile(ticker: str) -> dict:
+    """
+    Return price, TTM dividend per share, TTM yield, and inferred payment frequency.
+
+    Returns dict with keys: price, ttm_div_ps, ttm_yield, frequency
+    """
+    if pd.isna(ticker):
+        return dict(_EMPTY_PROFILE)
+
+    try:
+        t = yf.Ticker(ticker)
+        info = t.info or {}
+        price = info.get("currentPrice", info.get("regularMarketPreviousClose", 0.0)) or 0.0
+
+        dividends = t.dividends
+        if dividends is None or dividends.empty:
+            return {"price": float(price), "ttm_div_ps": 0.0, "ttm_yield": 0.0, "frequency": "None"}
+
+        # TTM dividend per share
+        today = (
+            pd.Timestamp.today(tz=dividends.index.tz)
+            if hasattr(dividends.index, "tz") and dividends.index.tz
+            else pd.Timestamp.today()
+        )
+        one_year_ago = today - pd.DateOffset(years=1)
+        ttm_div_ps = float(dividends[dividends.index >= one_year_ago].sum())
+
+        frequency = _infer_frequency(dividends)
+        ttm_yield = (ttm_div_ps / price) if price > 0 else 0.0
+
+        logger.debug(f"{ticker}: price={price:.2f}, ttm_div={ttm_div_ps:.4f}, freq={frequency}")
+
+        return {
+            "price": float(price),
+            "ttm_div_ps": ttm_div_ps,
+            "ttm_yield": ttm_yield,
+            "frequency": frequency,
+        }
+    except Exception as e:
+        logger.error(f"Error fetching dividend profile for {ticker}: {e}")
+        return dict(_EMPTY_PROFILE)
+
+
+def enrich_portfolio_with_market_data(df: pd.DataFrame, skip_market: bool = False) -> pd.DataFrame:
+    """
+    Add market data columns to the portfolio DataFrame.
+
+    If skip_market is True, fills columns with zeros (offline mode).
+    Columns added: Current_Price, TTM_Dividend_ps, dividend_yield, Dividend_Frequency
+    """
+    if skip_market:
+        logger.info("Skipping market data fetch (offline mode)")
+        df["Current_Price"] = 0.0
+        df["TTM_Dividend_ps"] = 0.0
+        df["dividend_yield"] = 0.0
+        df["Dividend_Frequency"] = "None"
+        return df
+
+    logger.info("Fetching market & dividend profiles from Yahoo Finance...")
+    profiles = [fetch_dividend_profile(t) for t in df["Ticker"]]
+
+    df["Current_Price"] = [p["price"] for p in profiles]
+    df["TTM_Dividend_ps"] = [p["ttm_div_ps"] for p in profiles]
+    df["dividend_yield"] = [p["ttm_yield"] for p in profiles]
+    df["Dividend_Frequency"] = [p["frequency"] for p in profiles]
+
+    return df
+
+
+================================================
+FILE: src/storage/__init__.py
+================================================
+from src.storage.database import AnalysisDB
+
+__all__ = ["AnalysisDB"]
+
+
+================================================
+FILE: src/storage/database.py
+================================================
+"""
+SQLite storage for LLM analysis results.
+Single database file, multiple tables for different analysis types.
+"""
+
+import sqlite3
+import json
+import hashlib
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+from src.utils.logger import setup_logger
+
+logger = setup_logger("Database")
+
+# Default path
+DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "data" / "output" / "analysis.db"
+
+
+def _post_hash(date: str, content: str) -> str:
+    """Create a unique hash for a post to avoid duplicate analysis."""
+    return hashlib.sha256(f"{date}|{content[:200]}".encode()).hexdigest()[:16]
+
+
+class AnalysisDB:
+    """SQLite storage for forum post analysis results."""
+
+    def __init__(self, db_path: Optional[str] = None):
+        self.db_path = str(db_path or DEFAULT_DB_PATH)
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._init_tables()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row  # dict-like access
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    def _init_tables(self):
+        """Create tables if they don't exist."""
+        with self._connect() as conn:
+            conn.executescript("""
+                -- Raw scraped posts (source of truth)
+                CREATE TABLE IF NOT EXISTS posts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post_hash TEXT UNIQUE NOT NULL,
+                    scrape_date TEXT NOT NULL,
+                    post_date TEXT NOT NULL,
+                    page INTEGER,
+                    content TEXT NOT NULL,
+                    source_file TEXT,
+                    created_at TEXT DEFAULT (datetime('now'))
+                );
+
+                -- Sentiment analysis results (per post)
+                CREATE TABLE IF NOT EXISTS sentiment_analysis (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post_id INTEGER NOT NULL REFERENCES posts(id),
+                    overall_sentiment TEXT,
+                    sentiment_score REAL,
+                    emotions TEXT,          -- JSON array
+                    tone_shifts TEXT,
+                    sarcasm_detected TEXT,
+                    sentiment_target TEXT,
+                    summary TEXT,
+                    model_used TEXT,
+                    analyzed_at TEXT DEFAULT (datetime('now')),
+                    UNIQUE(post_id, model_used)
+                );
+
+                -- Content quality analysis (per post)
+                CREATE TABLE IF NOT EXISTS content_quality (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post_id INTEGER NOT NULL REFERENCES posts(id),
+                    clarity_score INTEGER,
+                    originality_score INTEGER,
+                    grammar_issues TEXT,    -- JSON array
+                    readability_level TEXT,
+                    content_category TEXT,
+                    key_topics TEXT,        -- JSON array
+                    factual_claims TEXT,    -- JSON array
+                    brand_safety_score INTEGER,
+                    toxicity_level TEXT,
+                    overall_grade TEXT,
+                    summary TEXT,
+                    model_used TEXT,
+                    analyzed_at TEXT DEFAULT (datetime('now')),
+                    UNIQUE(post_id, model_used)
+                );
+
+                -- Engagement analysis (per post)
+                CREATE TABLE IF NOT EXISTS engagement_analysis (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post_id INTEGER NOT NULL REFERENCES posts(id),
+                    hook_strength INTEGER,
+                    cta_present INTEGER,
+                    cta_details TEXT,
+                    shareability_score INTEGER,
+                    controversy_level TEXT,
+                    relatability_score INTEGER,
+                    hashtag_effectiveness TEXT,
+                    optimal_platform TEXT,
+                    predicted_engagement TEXT,
+                    improvement_suggestions TEXT,  -- JSON array
+                    summary TEXT,
+                    model_used TEXT,
+                    analyzed_at TEXT DEFAULT (datetime('now')),
+                    UNIQUE(post_id, model_used)
+                );
+
+                -- Aggregate forum analysis (per scrape batch)
+                CREATE TABLE IF NOT EXISTS forum_analysis (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scrape_date TEXT NOT NULL,
+                    source_file TEXT,
+                    post_count INTEGER,
+                    market_sentiment TEXT,
+                    stocks_mentioned TEXT,      -- JSON: [{name, sentiment}, ...]
+                    recurring_themes TEXT,      -- JSON array
+                    most_debated_stock TEXT,
+                    full_analysis_text TEXT,    -- raw LLM output
+                    model_used TEXT,
+                    analyzed_at TEXT DEFAULT (datetime('now')),
+                    UNIQUE(source_file, model_used)
+                );
+
+                -- Stock mentions extracted from posts (for easy querying)
+                CREATE TABLE IF NOT EXISTS stock_mentions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post_id INTEGER NOT NULL REFERENCES posts(id),
+                    stock_name TEXT NOT NULL,
+                    ticker TEXT,
+                    sentiment TEXT,
+                    context TEXT,
+                    UNIQUE(post_id, stock_name)
+                );
+
+                -- Indexes for common queries
+                CREATE INDEX IF NOT EXISTS idx_posts_date ON posts(post_date);
+                CREATE INDEX IF NOT EXISTS idx_posts_hash ON posts(post_hash);
+                CREATE INDEX IF NOT EXISTS idx_sentiment_score ON sentiment_analysis(sentiment_score);
+                CREATE INDEX IF NOT EXISTS idx_stock_name ON stock_mentions(stock_name);
+                CREATE INDEX IF NOT EXISTS idx_forum_date ON forum_analysis(scrape_date);
+            """)
+        logger.info(f"Database initialized: {self.db_path}")
+
+    # ── Post Management ──────────────────────────────────────────────
+
+    def upsert_post(self, post: dict, source_file: str = "") -> int:
+        """
+        Insert a post if it doesn't exist. Returns the post ID.
+
+        Args:
+            post: dict with keys 'date', 'content', 'page'
+            source_file: path to the source JSON file
+        """
+        ph = _post_hash(post["date"], post["content"])
+        scrape_date = datetime.now().strftime("%Y-%m-%d")
+
+        with self._connect() as conn:
+            # Try to find existing
+            row = conn.execute(
+                "SELECT id FROM posts WHERE post_hash = ?", (ph,)
+            ).fetchone()
+
+            if row:
+                return row["id"]
+
+            cursor = conn.execute(
+                """INSERT INTO posts (post_hash, scrape_date, post_date, page, content, source_file)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (ph, scrape_date, post["date"], post.get("page"), post["content"], source_file),
+            )
+            return cursor.lastrowid
+
+    def upsert_posts_from_file(self, json_filepath: str) -> list[int]:
+        """Load posts from a scraped JSON file and insert them. Returns list of post IDs."""
+        with open(json_filepath, "r", encoding="utf-8") as f:
+            posts = json.load(f)
+
+        post_ids = []
+        for post in posts:
+            pid = self.upsert_post(post, source_file=json_filepath)
+            post_ids.append(pid)
+
+        logger.info(f"Upserted {len(post_ids)} posts from {json_filepath}")
+        return post_ids
+
+    # ── Analysis Storage ─────────────────────────────────────────────
+
+    def save_sentiment(self, post_id: int, result: dict, model: str) -> None:
+        """Save sentiment analysis result for a post."""
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO sentiment_analysis
+                   (post_id, overall_sentiment, sentiment_score, emotions,
+                    tone_shifts, sarcasm_detected, sentiment_target, summary, model_used)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    post_id,
+                    result.get("overall_sentiment"),
+                    result.get("sentiment_score"),
+                    json.dumps(result.get("emotions", []), ensure_ascii=False),
+                    result.get("tone_shifts"),
+                    result.get("sarcasm_detected"),
+                    result.get("sentiment_target"),
+                    result.get("summary"),
+                    model,
+                ),
+            )
+
+    def save_content_quality(self, post_id: int, result: dict, model: str) -> None:
+        """Save content quality analysis result for a post."""
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO content_quality
+                   (post_id, clarity_score, originality_score, grammar_issues,
+                    readability_level, content_category, key_topics, factual_claims,
+                    brand_safety_score, toxicity_level, overall_grade, summary, model_used)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    post_id,
+                    result.get("clarity"),
+                    result.get("originality"),
+                    json.dumps(result.get("grammar_issues", []), ensure_ascii=False),
+                    result.get("readability_level"),
+                    result.get("content_category"),
+                    json.dumps(result.get("key_topics", []), ensure_ascii=False),
+                    json.dumps(result.get("factual_claims", []), ensure_ascii=False),
+                    result.get("brand_safety"),
+                    result.get("toxicity_level"),
+                    result.get("overall_grade"),
+                    result.get("summary"),
+                    model,
+                ),
+            )
+
+    def save_engagement(self, post_id: int, result: dict, model: str) -> None:
+        """Save engagement analysis result for a post."""
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO engagement_analysis
+                   (post_id, hook_strength, cta_present, cta_details, shareability_score,
+                    controversy_level, relatability_score, hashtag_effectiveness,
+                    optimal_platform, predicted_engagement, improvement_suggestions,
+                    summary, model_used)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    post_id,
+                    result.get("hook_strength"),
+                    1 if result.get("cta_present") else 0,
+                    result.get("cta_details"),
+                    result.get("shareability"),
+                    result.get("controversy_level"),
+                    result.get("relatability"),
+                    result.get("hashtag_effectiveness"),
+                    result.get("optimal_platform"),
+                    result.get("predicted_engagement"),
+                    json.dumps(result.get("improvement_suggestions", []), ensure_ascii=False),
+                    result.get("summary"),
+                    model,
+                ),
+            )
+
+    def save_forum_analysis(
+        self, source_file: str, post_count: int, analysis_text: str,
+        parsed: Optional[dict] = None, model: str = ""
+    ) -> None:
+        """Save aggregate forum analysis for a scrape batch."""
+        scrape_date = datetime.now().strftime("%Y-%m-%d")
+        parsed = parsed or {}
+
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO forum_analysis
+                   (scrape_date, source_file, post_count, market_sentiment,
+                    stocks_mentioned, recurring_themes, most_debated_stock,
+                    full_analysis_text, model_used)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    scrape_date,
+                    source_file,
+                    post_count,
+                    parsed.get("market_sentiment"),
+                    json.dumps(parsed.get("stocks_mentioned", []), ensure_ascii=False),
+                    json.dumps(parsed.get("recurring_themes", []), ensure_ascii=False),
+                    parsed.get("most_debated_stock"),
+                    analysis_text,
+                    model,
+                ),
+            )
+
+    def save_stock_mention(self, post_id: int, stock_name: str,
+                           ticker: str = None, sentiment: str = None,
+                           context: str = None) -> None:
+        """Record a stock mention in a post."""
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO stock_mentions
+                   (post_id, stock_name, ticker, sentiment, context)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (post_id, stock_name, ticker, sentiment, context),
+            )
+
+    # ── Query Helpers ────────────────────────────────────────────────
+
+    def get_unanalyzed_posts(self, analysis_type: str, model: str) -> list[dict]:
+        """
+        Get posts that haven't been analyzed yet for a given analysis type.
+
+        Args:
+            analysis_type: 'sentiment', 'content_quality', or 'engagement'
+            model: model identifier to check against
+        """
+        table_map = {
+            "sentiment": "sentiment_analysis",
+            "content_quality": "content_quality",
+            "engagement": "engagement_analysis",
+        }
+        table = table_map.get(analysis_type)
+        if not table:
+            raise ValueError(f"Unknown analysis type: {analysis_type}")
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""SELECT p.id, p.post_date, p.content
+                    FROM posts p
+                    LEFT JOIN {table} a ON p.id = a.post_id AND a.model_used = ?
+                    WHERE a.id IS NULL
+                    ORDER BY p.post_date DESC""",
+                (model,),
+            ).fetchall()
+
+        return [dict(r) for r in rows]
+
+    def get_sentiment_summary(self, days: int = 7) -> list[dict]:
+        """Get average sentiment scores grouped by date for the last N days."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT p.post_date, 
+                          COUNT(*) as post_count,
+                          AVG(s.sentiment_score) as avg_sentiment,
+                          GROUP_CONCAT(DISTINCT s.overall_sentiment) as sentiments
+                   FROM posts p
+                   JOIN sentiment_analysis s ON p.id = s.post_id
+                   WHERE p.post_date >= date('now', ?)
+                   GROUP BY date(p.post_date)
+                   ORDER BY p.post_date DESC""",
+                (f"-{days} days",),
+            ).fetchall()
+
+        return [dict(r) for r in rows]
+
+    def get_stock_sentiment(self, stock_name: str) -> list[dict]:
+        """Get all sentiment data for a specific stock across posts."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT p.post_date, sm.sentiment, sm.context,
+                          s.sentiment_score, s.overall_sentiment
+                   FROM stock_mentions sm
+                   JOIN posts p ON sm.post_id = p.id
+                   LEFT JOIN sentiment_analysis s ON p.id = s.post_id
+                   WHERE sm.stock_name LIKE ?
+                   ORDER BY p.post_date DESC""",
+                (f"%{stock_name}%",),
+            ).fetchall()
+
+        return [dict(r) for r in rows]
+
+    def get_analysis_stats(self) -> dict:
+        """Get overview statistics of what's been analyzed."""
+        with self._connect() as conn:
+            stats = {}
+            for table in ["posts", "sentiment_analysis", "content_quality",
+                          "engagement_analysis", "forum_analysis", "stock_mentions"]:
+                count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                stats[table] = count
+        return stats
+
+
+================================================
+FILE: src/utils/__init__.py
+================================================
+from src.utils.logger import setup_logger
+
+__all__ = ["setup_logger"]
+
+
+================================================
+FILE: src/utils/logger.py
+================================================
+"""
+Centralized logging configuration.
+"""
+
+import logging
+import sys
+
+_LEVEL_MAP = {
+    "CRITICAL": logging.CRITICAL,
+    "ERROR": logging.ERROR,
+    "WARNING": logging.WARNING,
+    "INFO": logging.INFO,
+    "DEBUG": logging.DEBUG,
+}
+
+
+def setup_logger(name: str, level: str = "INFO") -> logging.Logger:
+    """
+    Get or create a named logger with console output.
+
+    Reuses existing loggers by name, only updating the level.
+    """
+    logger = logging.getLogger(name)
+
+    if logger.handlers:
+        logger.setLevel(_LEVEL_MAP.get(level.upper(), logging.INFO))
+        return logger
+
+    logger.setLevel(_LEVEL_MAP.get(level.upper(), logging.INFO))
+
+    handler = logging.StreamHandler(sys.stdout)
+    formatter = logging.Formatter(
+        "%(asctime)s | %(name)s | %(levelname)s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+
+    return logger
+

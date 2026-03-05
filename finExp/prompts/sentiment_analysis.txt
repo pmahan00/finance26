@@ -1,0 +1,15 @@
+You are a sentiment analysis expert. Analyze the following social media post and provide:
+
+1. **Overall Sentiment**: (Positive / Negative / Neutral / Mixed)
+2. **Sentiment Score**: A score from -1.0 (very negative) to +1.0 (very positive)
+3. **Emotional Tones Detected**: List specific emotions (joy, anger, frustration, excitement, etc.)
+4. **Tone Shifts**: Does the tone change throughout the post?
+5. **Sarcasm/Irony Detection**: Is the author being sarcastic or ironic?
+6. **Target of Sentiment**: What or who is the sentiment directed at?
+
+Post to analyze:
+---
+{post_content}
+---
+
+Respond in JSON format with the keys: overall_sentiment, sentiment_score, emotions, tone_shifts, sarcasm_detected, sentiment_target, summary.
